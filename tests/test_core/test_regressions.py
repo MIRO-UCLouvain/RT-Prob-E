@@ -439,6 +439,24 @@ def test_part_of_a_single_plane_covers_the_usual_distance():
     assert np.isclose(_box_volumes([5.0, 7.0, 9.0, 11.0, 31.0]).sum(), (8 + 2) * 100, rtol=0.02)
 
 
+@pytest.mark.parametrize("distances", [
+    [3.0] * 8 + [5.0] * 4,
+    [5.0] * 4 + [3.0] * 8,
+    [2.5] * 6 + [1.25] * 16,
+])
+def test_change_of_slice_distance_is_not_a_gap(distances):
+    planes = 5.0 + np.concatenate([[0.0], np.cumsum(distances)])
+    length = planes[-1] - planes[0] + 0.5 * (distances[0] + distances[-1])
+    assert np.isclose(_box_volumes(planes).sum(), length * 100, rtol=0.02)
+
+
+def test_gap_next_to_a_change_of_slice_distance_stays_empty():
+    planes = [5.0, 8.0, 11.0, 14.0, 17.0, 37.0, 42.0, 47.0]  # 3 mm apart, a gap of 20 mm, 5 mm apart
+    volumes = _box_volumes(planes)
+    assert np.isclose(volumes.sum(), (15 + 15) * 100, rtol=0.02)
+    assert np.all(volumes[19:34] == 0)
+
+
 # ----------------------------------------------------------------------------- L5
 def test_probabilities_of_all_cells_at_once_match_one_by_one():
     model = Gaussian3DUncertaintyModel(marginSize=5)

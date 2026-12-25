@@ -565,15 +565,16 @@ def _split_planes_at_gaps(plane_z, max_ratio: float = 1.5) -> list:
     """
     Split the contour planes of an ROI into separate parts.
 
-    A distance between two consecutive planes of more than ``max_ratio`` times the usual (median) distance of the
-    original contour is a gap: the ROI is not filled in there.
+    A distance between two consecutive planes is a gap when it is more than ``max_ratio`` times the usual (median)
+    distance of the original contour and also more than ``max_ratio`` times both neighbouring distances: the ROI is not
+    filled in there. The second condition keeps an ROI whole where the slice distance changes, for example from 3 to 5 mm.
 
     Parameters
     ----------
     plane_z : np.ndarray
         Sorted coordinates in mm of the contour planes, as drawn (before any resampling).
     max_ratio : float (default=1.5)
-        Largest distance, relative to the usual distance, that still belongs to one part.
+        Largest distance, relative to the usual and to the neighbouring distances, that still belongs to one part.
 
     Returns
     -------
@@ -583,8 +584,11 @@ def _split_planes_at_gaps(plane_z, max_ratio: float = 1.5) -> list:
     """
     distances = np.diff(plane_z)
     usual = float(np.percentile(distances, 50, method="lower"))
+    padded = np.pad(distances, 1)  # the first and last distance have one neighbour
+    neighbours = np.maximum(padded[:-2], padded[2:])
+    gaps = distances > max_ratio * np.maximum(usual, neighbours)
     parts = []
-    for part in np.split(plane_z, np.flatnonzero(distances > max_ratio * usual) + 1):
+    for part in np.split(plane_z, np.flatnonzero(gaps) + 1):
         inner = np.diff(part) if len(part) > 1 else np.array([usual])
         parts.append((part, 0.5 * float(inner[0]), 0.5 * float(inner[-1])))
     return parts
