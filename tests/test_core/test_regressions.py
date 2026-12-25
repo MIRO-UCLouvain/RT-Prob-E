@@ -329,3 +329,12 @@ def test_json_holds_settings_shifts_and_values(synthetic, sampler, tmp_path):
     # the viewer still reads the file
     shown = build_payload({"result": {"data": data, "path": path}})[0]
     assert len(shown["prob_rows"]) == 1 and len(shown["nominal_rows"]) == 1
+
+
+# ----------------------------------------------------------------------------- M17
+def test_goal_labels_keep_small_differences():
+    mask = np.ones((2, 2, 2))
+    labels = [str(DCCClinicalGoal(45.0, mask, "OAR", True, 0, volume=v)) for v in (0.03, 0.035, 0.04)]
+    assert labels == ["D0.03cc<=45.0", "D0.035cc<=45.0", "D0.04cc<=45.0"]
+    assert str(DXClinicalGoal(50.0, mask, "TGT", False, 0, volume=0.9995)) == "D99.95%>=50.0"
+    assert str(DXClinicalGoal(50.0, mask, "TGT", False, 0, volume=0.07)) == "D7%>=50.0"

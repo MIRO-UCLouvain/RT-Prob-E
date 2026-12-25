@@ -48,7 +48,7 @@ class VCCClinicalGoal(AbstractClinicalGoal):
             comparison = "<="
         else:
             comparison = ">="
-        return f"V{self.dose}Gy{comparison}{self.prescription:.2f}cc"
+        return f"V{self.dose}Gy{comparison}{self.prescription:.6g}cc"
 
     def compute_value(self, dvh) -> float:
         """
