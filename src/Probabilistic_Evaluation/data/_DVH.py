@@ -67,6 +67,7 @@ class DVH(object):
     @dosemap.setter
     def dosemap(self, newDosemap):
         self._dosemap = newDosemap
+        self._DMin = self._DMax = self._DMean = None  # belong to the old dose
         self.computeDVH_fast()
 
     @property
@@ -186,6 +187,8 @@ class DVH(object):
         Dx = linearInterpolator(target, dvh_rev, dose_rev)
         if Dx>self.DMax:
             Dx = self.DMax
+        if Dx<self.DMin:  # the DVH is flat at 100% below the minimum dose
+            Dx = self.DMin
         return Dx
 
     def computeVx(self, x: float) -> float:
@@ -239,6 +242,8 @@ class DVH(object):
         Dcc = linearInterpolator(target_percentage, dvh_rev, dose_rev)
         if Dcc>self.DMax:
             Dcc = self.DMax
+        if Dcc<self.DMin:  # the DVH is flat at 100% below the minimum dose
+            Dcc = self.DMin
         logger.debug(f"Dose at which {x} cc of the volume receives at least that dose is {Dcc}. Total volume is {total_volume_cc} cc.")
         return Dcc
 

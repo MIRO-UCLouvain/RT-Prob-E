@@ -171,3 +171,18 @@ def test_dvh_Dcc_beyond_structure_volume_returns_Dmin(easy_dvh):
     # a volume larger than the structure cannot be reached: the dose to "at least that volume" is Dmin
     dvh = easy_dvh
     assert dvh.computeDcc(2000) == dvh.DMin
+
+
+def test_dose_to_the_whole_volume_is_the_minimum_dose():
+    dose = np.linspace(58.0, 62.0, 1000).reshape((10, 10, 10))
+    dvh = DVH(dosemap=dose, mask=np.ones((10, 10, 10)), spacing=(1.0, 1.0, 1.0))
+    assert dvh.computeDx(1.0) == 58.0
+    assert dvh.computeDcc(1.0) == 58.0  # the structure is exactly 1 cc
+
+
+def test_statistics_follow_a_new_dose():
+    dose = np.linspace(58.0, 62.0, 1000).reshape((10, 10, 10))
+    dvh = DVH(dosemap=dose, mask=np.ones((10, 10, 10)), spacing=(1.0, 1.0, 1.0))
+    dvh.dosemap = dose - 10.0
+    assert np.allclose([dvh.DMin, dvh.DMean, dvh.DMax], [48.0, 50.0, 52.0])
+    assert np.isclose(dvh.computeDx(0.5), 50.0, atol=0.05)
