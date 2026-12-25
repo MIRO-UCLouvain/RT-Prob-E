@@ -429,3 +429,17 @@ def test_one_part_is_not_split(planes):
 
 def test_part_of_a_single_plane_covers_the_usual_distance():
     assert np.isclose(_box_volumes([5.0, 7.0, 9.0, 11.0, 31.0]).sum(), (8 + 2) * 100, rtol=0.02)
+
+
+# ----------------------------------------------------------------------------- L5
+def test_probabilities_of_all_cells_at_once_match_one_by_one():
+    model = Gaussian3DUncertaintyModel(marginSize=5)
+    spacing = np.array([1.0, 2.0, 3.0])
+    sampler = VoronoiSampling(model, np.array([3.0, 4.0, 6.0]), spacing)
+    points, probabilities = sampler.voronoiPoints, sampler.voronoiProbabilities
+    assert probabilities.shape == (len(points),)
+    edge = np.abs(points).max(axis=0)
+    for point, probability in zip(points, probabilities):
+        low = [-np.inf if p == -e else (p - 0.5) * s for p, e, s in zip(point, edge, spacing)]
+        high = [np.inf if p == e else (p + 0.5) * s for p, e, s in zip(point, edge, spacing)]
+        assert np.isclose(probability, model.boundedIntegral(low, high), rtol=1e-12)

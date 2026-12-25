@@ -178,19 +178,11 @@ class VoronoiSampling(AbstractsamplingMethod):
             The computed probabilities for each Voronoi cell.
         """
         first, last = voronoiPoints.min(axis=0), voronoiPoints.max(axis=0)
-        probabilities = []
-        for point in voronoiPoints:
-            x, y, z = point
-            x = x * spacing[0]
-            y = y * spacing[1]
-            z = z * spacing[2]
-            a = [x - spacing[0] / 2, y - spacing[1] / 2, z - spacing[2] / 2]
-            b = [x + spacing[0] / 2, y + spacing[1] / 2, z + spacing[2] / 2]
-            a = np.where(point == first, -np.inf, a)
-            b = np.where(point == last, np.inf, b)
-            prob = self.UncertaintyModel.boundedIntegral(a, b)
-            probabilities.append(prob)
-        probabilities = np.array(probabilities)
+        spacing = np.asarray(spacing, dtype=float)
+        centers = voronoiPoints * spacing
+        a = np.where(voronoiPoints == first, -np.inf, centers - spacing / 2)
+        b = np.where(voronoiPoints == last, np.inf, centers + spacing / 2)
+        probabilities = self.UncertaintyModel.boundedIntegral(a, b)  # all cells at once
         # Normalize probabilities to sum to 1
         # probabilities /= np.sum(probabilities)
         logger.debug(f"Analytical probability computation completed for {len(probabilities)} Voronoi cells.")

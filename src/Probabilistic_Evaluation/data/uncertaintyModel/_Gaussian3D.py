@@ -188,25 +188,27 @@ class Gaussian3DUncertaintyModel(AbstractUncertaintyModel):
     def boundedIntegral(self, a, b):
         """
         Compute the integral of the 3D Gaussian function over the bounded region defined by a and b.
+        Several regions can be given at once, one per row.
 
         If the mean is zero in all dimensions, the integral is computed as the product of 1D integrals.
 
         Parameters
         ----------
         a : array_like
-            The lower bounds (a_x, a_y, a_z).
+            The lower bounds (a_x, a_y, a_z), of shape (3,) or (n, 3).
         b : array_like
-            The upper bounds (b_x, b_y, b_z).
+            The upper bounds (b_x, b_y, b_z), of shape (3,) or (n, 3).
 
         Returns
         -------
-        float
-            The value of the bounded integral over the specified region.
+        float or np.ndarray
+            The value of the bounded integral over the specified region, or one value per region.
         """
+        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
         if self.sys_parameters['mu_x'] == self.sys_parameters['mu_y'] == self.sys_parameters['mu_z'] == 0:
-            integral_x = self.bounded1DIntegral(a[0], b[0], 0, self.sys_parameters['sigma_x'])
-            integral_y = self.bounded1DIntegral(a[1], b[1], 0, self.sys_parameters['sigma_y'])
-            integral_z = self.bounded1DIntegral(a[2], b[2], 0, self.sys_parameters['sigma_z'])
+            integral_x = self.bounded1DIntegral(a[..., 0], b[..., 0], 0, self.sys_parameters['sigma_x'])
+            integral_y = self.bounded1DIntegral(a[..., 1], b[..., 1], 0, self.sys_parameters['sigma_y'])
+            integral_z = self.bounded1DIntegral(a[..., 2], b[..., 2], 0, self.sys_parameters['sigma_z'])
             return integral_x * integral_y * integral_z
         else:
             raise NotImplementedError("Bounded integral for non-zero mean is not implemented yet.")
@@ -218,9 +220,9 @@ class Gaussian3DUncertaintyModel(AbstractUncertaintyModel):
 
         Parameters
         ----------
-        a : float
+        a : float or np.ndarray
             The lower bound.
-        b : float
+        b : float or np.ndarray
             The upper bound.
         mu : float
             The mean of the Gaussian.
