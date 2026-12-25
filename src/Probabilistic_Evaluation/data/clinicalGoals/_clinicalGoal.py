@@ -18,7 +18,7 @@ class AbstractClinicalGoal(ABC):
     maskName : str
         The name of the mask defining the region of interest for the clinical goal.
     priority : int (default=0)
-        The priority level of the clinical goal, zero if no cummulative evaluation is desired.
+        Initial rank of the clinical goal, lowest first. It sets the starting order for the cumulative evaluation; the order can be changed in the results viewer.
     valueList : list
         A list to store list of values computed for the clinical goal on each scenario.
     successList : list
