@@ -128,8 +128,7 @@ class ProbabilisticEvaluator:
 
         passingRates = self.passingRates()
         cumulativePassingRates = self.cumulativePassingRates() if self.computeCumulativePassingRates else None
-        cumulativeRelativePassingRates = self.cumulativeRelativePassingRates() if self.computeCumulativePassingRates else None
-        table = self.createPassingRateTable(passingRates, cumulativePassingRates, cumulativeRelativePassingRates)
+        table = self.createPassingRateTable(passingRates, cumulativePassingRates)
         return table
 
     def _execute_scenario_threads(self):
@@ -310,28 +309,8 @@ class ProbabilisticEvaluator:
 
         return cumulativePassingRateList
 
-    def cumulativeRelativePassingRates(self)->list:
-        """
-        Compute relative cumulative passing rates for ordered clinical goals.
-
-        Returns
-        -------
-        list
-            A list of relative cumulative passing rates corresponding to each clinical goal in order.
-
-        """
-        logger.debug(f"Computing cumulative relative passing rates for {len(self.patientData.clinicalGoalsList)} clinical goals.")
-        cumulativeSuccessList = np.ones_like(self.scenarios, dtype=bool)
-        cumulativeRelativePassingRateList = []
-        for goal in self.patientData.probabilisticGoalsList:
-            cumulativeSuccessList = np.logical_and(cumulativeSuccessList, goal.successList)
-            cumulativeRelativePassingRate = np.sum(self.prob_list[goal.successList])/np.sum(self.prob_list[cumulativeSuccessList]) if np.sum(self.prob_list[cumulativeSuccessList]) > 0 else 0.0
-            cumulativeRelativePassingRateList.append(cumulativeRelativePassingRate)
-
-        return cumulativeRelativePassingRateList
-
     @log_call(log_result=True)
-    def createPassingRateTable(self, passingRates: list,cumulativePassingRates=None,cumulativeRelativePassingRates=None) -> pd.DataFrame:
+    def createPassingRateTable(self, passingRates: list,cumulativePassingRates=None) -> pd.DataFrame:
         """
         Create a DataFrame table summarizing clinical goals, nominal values, passing rates, and cumulative passing rates if computed.
 
@@ -341,8 +320,6 @@ class ProbabilisticEvaluator:
             A list of passing rates corresponding to each clinical goal.
         cumulativePassingRates : list, optional
             A list of cumulative passing rates corresponding to each clinical goal in order, required if computeCumulativePassingRate is True.
-        cumulativeRelativePassingRates : list, optional
-            A list of relative cumulative passing rates corresponding to each clinical goal in order, required if computeCumulativePassingRate is True.
 
         Returns
         -------
@@ -353,8 +330,6 @@ class ProbabilisticEvaluator:
         headers = ["Mask Name", "Clinical Goal", "Nominal Value", "Nominal Success", "Passing Rate","Probabilistic Objective"]
         if cumulativePassingRates is not None:
             headers.append("Cumulative Passing Rate")
-        if cumulativeRelativePassingRates is not None:
-            headers.append("Cumulative Relative Passing Rate")
         headers.append("Success Array")
         headers.append("Value Array")
 
@@ -384,9 +359,6 @@ class ProbabilisticEvaluator:
 
                 if cumulativePassingRates is not None:
                     row["Cumulative Passing Rate"] = cumulativePassingRates[k]
-
-                if cumulativeRelativePassingRates is not None:
-                    row["Cumulative Relative Passing Rate"] = cumulativeRelativePassingRates[k]
                 row["Success Array"] = goal.successList
                 row["Value Array"] = goal.valueList
             else:
@@ -426,7 +398,6 @@ class ProbabilisticEvaluator:
         cumulative_success = np.ones(len(self.prob_list), dtype=bool)
 
         cum_rates = []
-        cum_rel_rates = []
 
         for _, row in df.iterrows():
             success = row["Success Array"]
@@ -436,11 +407,7 @@ class ProbabilisticEvaluator:
             cum = np.sum(self.prob_list[cumulative_success])
             cum_rates.append(cum)
 
-            rel = np.sum(self.prob_list[success]) / cum if cum > 0 else 0
-            cum_rel_rates.append(rel)
-
         df["Cumulative Passing Rate"] = cum_rates
-        df["Cumulative Relative Passing Rate"] = cum_rel_rates
 
         return df
     
@@ -503,8 +470,7 @@ class ProbabilisticEvaluator:
         passing_cols = [
             c for c in [
                 "Passing Rate",
-                "Cumulative Passing Rate",
-                "Cumulative Relative Passing Rate"
+                "Cumulative Passing Rate"
             ] if c in table.columns
         ]
 
@@ -691,7 +657,6 @@ class ProbabilisticEvaluator:
                     "Value Array",
                     "Passing Rate",
                     "Cumulative Passing Rate",
-                    "Cumulative Relative Passing Rate",
                 ]:
                     cleaned_row.pop(key, None)
 

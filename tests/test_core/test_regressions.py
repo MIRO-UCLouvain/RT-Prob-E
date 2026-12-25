@@ -319,6 +319,7 @@ def test_json_holds_settings_shifts_and_values(synthetic, sampler, tmp_path):
     assert len(data["Shift Array (mm)"]) == len(data["Probability Array"]) == n
     nominal, probabilistic = data["Table"]
     assert "Value Array" not in nominal
+    assert [key for key in probabilistic if "Passing Rate" in key] == ["Passing Rate", "Cumulative Passing Rate"]
     assert np.allclose(probabilistic["Value Array"], patient.clinicalGoalsList[1].valueList, atol=1e-5)
     settings = data["Settings"]
     assert settings["Uncertainty Model"]["Margin"] == 3
