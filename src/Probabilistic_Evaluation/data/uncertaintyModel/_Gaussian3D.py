@@ -36,11 +36,15 @@ class Gaussian3DUncertaintyModel(AbstractUncertaintyModel):
         - 'sigma_x': Standard deviation in x direction 
         - 'sigma_y': Standard deviation in y direction 
         - 'sigma_z': Standard deviation in z direction 
+
+        With random errors, sys_parameters and rand_parameters hold the effective values for n_fractions fractions,
+        not the input sigmas (see _apply_fractionation).
     
     manual_input : dict (default: None)
         A dictionary to allow manual input of the systematic and random parameters
          of the Gaussian model. Same structure as sys_parameters and rand_parameters, but nested under 'sys_parameters' and 'rand_parameters' keys, respectively. 
          If provided, this will override the default parameter settings based on marginSize and simulateRandom.
+         The random sigmas are per fraction: the correction for n_fractions is applied here.
     """
 
     def __init__(self, marginSize=5, n=30, simulateRandom=False, manual_input = None):
@@ -70,7 +74,28 @@ class Gaussian3DUncertaintyModel(AbstractUncertaintyModel):
             self.sys_parameters = manual_input['sys_parameters']
             self.rand_parameters = manual_input['rand_parameters']
             logger.info(f"Initialized {self.name} with manual input parameters: systematic parameters: {self.sys_parameters} and random parameters: {self.rand_parameters}")
-        
+        if self.rand_parameters is not None:
+            self._apply_fractionation()
+
+    def _apply_fractionation(self):
+        """
+        Convert the input sigmas to their effective values over n_fractions fractions.
+
+        The mean of the n random errors shifts the whole treatment, so it is added to the systematic sigma.
+        Only the remaining spread around that mean blurs the dose:
+        - systematic (scenarios): sqrt(systematic^2 + random^2 / n)
+        - random (dose blurring): random * sqrt(1 - 1 / n)
+        """
+        n = self.n_fractions
+        systematic, random = self.sys_parameters, self.rand_parameters
+        # new dictionaries, so that the manual_input of the user is not changed
+        self.sys_parameters = dict(systematic)
+        self.rand_parameters = dict(random)
+        for key in ('sigma_x', 'sigma_y', 'sigma_z'):
+            self.sys_parameters[key] = np.sqrt(systematic[key]**2 + random[key]**2 / n)
+            self.rand_parameters[key] = random[key] * np.sqrt(1 - 1 / n)
+        logger.info(f"Effective parameters for {n} fractions: systematic (scenarios) {self.sys_parameters}, random (dose blurring) {self.rand_parameters}")
+
     @log_call(log_result=True)
     def pdf(self, x):
         """

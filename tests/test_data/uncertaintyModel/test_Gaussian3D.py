@@ -20,8 +20,9 @@ def test_initialization_with_custom_params():
     # Test initialization with custom parameters and n > 10
     model = Gaussian3DUncertaintyModel(marginSize=4,n=30,simulateRandom=True)
     sigma = 4/(3.2)
-    expected_sys_params = {'mu_x': 0, 'mu_y': 0, 'mu_z': 0, 'sigma_x': sigma, 'sigma_y': sigma, 'sigma_z': sigma}
-    expected_rand_params = {'sigma_x': sigma, 'sigma_y': sigma, 'sigma_z': sigma}
+    sigma_sys, sigma_rand = sigma*np.sqrt(1+1/30), sigma*np.sqrt(1-1/30)  # effective values for 30 fractions
+    expected_sys_params = {'mu_x': 0, 'mu_y': 0, 'mu_z': 0, 'sigma_x': sigma_sys, 'sigma_y': sigma_sys, 'sigma_z': sigma_sys}
+    expected_rand_params = {'sigma_x': sigma_rand, 'sigma_y': sigma_rand, 'sigma_z': sigma_rand}
     for key in expected_sys_params:
         assert key in model.sys_parameters, f"Parameter {key} should be in sys_parameters"
         assert np.isclose(model.sys_parameters[key], expected_sys_params[key]), f"Parameter {key} should be {expected_sys_params[key]}, got {model.sys_parameters[key]}"
@@ -31,14 +32,30 @@ def test_initialization_with_custom_params():
     # same with n <= 10
     model = Gaussian3DUncertaintyModel(marginSize=4,n=5,simulateRandom=True)
     sigma = 4/(2.5*np.sqrt(1+1/5)+0.7)
-    expected_sys_params = {'mu_x': 0, 'mu_y': 0, 'mu_z': 0, 'sigma_x': sigma, 'sigma_y': sigma, 'sigma_z': sigma}
-    expected_rand_params = {'sigma_x': sigma, 'sigma_y': sigma, 'sigma_z': sigma}
+    sigma_sys, sigma_rand = sigma*np.sqrt(1+1/5), sigma*np.sqrt(1-1/5)  # effective values for 5 fractions
+    expected_sys_params = {'mu_x': 0, 'mu_y': 0, 'mu_z': 0, 'sigma_x': sigma_sys, 'sigma_y': sigma_sys, 'sigma_z': sigma_sys}
+    expected_rand_params = {'sigma_x': sigma_rand, 'sigma_y': sigma_rand, 'sigma_z': sigma_rand}
     for key in expected_sys_params:
         assert key in model.sys_parameters, f"Parameter {key} should be in sys_parameters"
         assert np.isclose(model.sys_parameters[key], expected_sys_params[key]), f"Parameter {key} should be {expected_sys_params[key]}, got {model.sys_parameters[key]}"
     for key in expected_rand_params:
         assert key in model.rand_parameters, f"Parameter {key} should be in rand_parameters"
         assert np.isclose(model.rand_parameters[key], expected_rand_params[key]), f"Parameter {key} should be {expected_rand_params[key]}, got {model.rand_parameters[key]}"
+
+def test_manual_input_is_corrected_for_fractions():
+    manual = {'sys_parameters': {'mu_x': 0, 'mu_y': 0, 'mu_z': 0, 'sigma_x': 1.0, 'sigma_y': 1.0, 'sigma_z': 2.0},
+              'rand_parameters': {'sigma_x': 2.0, 'sigma_y': 1.0, 'sigma_z': 1.0}}
+    model = Gaussian3DUncertaintyModel(n=4, manual_input=manual)
+    assert np.isclose(model.sys_parameters['sigma_x'], np.sqrt(1 + 4/4))
+    assert np.isclose(model.sys_parameters['sigma_z'], np.sqrt(4 + 1/4))
+    assert np.isclose(model.rand_parameters['sigma_x'], 2*np.sqrt(3/4))
+    # the input of the user is not changed
+    assert manual['sys_parameters']['sigma_x'] == 1.0 and manual['rand_parameters']['sigma_x'] == 2.0
+    # one fraction: no blurring, all random error is systematic
+    model = Gaussian3DUncertaintyModel(n=1, manual_input=manual)
+    assert model.rand_parameters['sigma_x'] == 0
+    assert np.isclose(model.sys_parameters['sigma_x'], np.sqrt(5))
+
 def test_pdf_at_mean(simple_model):
     mu = (simple_model.sys_parameters['mu_x'], simple_model.sys_parameters['mu_y'], simple_model.sys_parameters['mu_z'])
     pdf_value = simple_model.pdf(mu)
