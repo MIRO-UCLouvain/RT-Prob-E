@@ -171,7 +171,7 @@ class clinicalgoalsreader():
 
     
     def load_json_list(self):
-        with open(self.path, "r") as f:
+        with open(self.path, "r", encoding="utf-8") as f:
             goals = json.load(f)
         return goals
     
