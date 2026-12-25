@@ -15,21 +15,22 @@ class Gaussian3DUncertaintyModel(AbstractUncertaintyModel):
     ----------
     name : str (default: "Gaussian3DUncertaintyModel")
         The name of the uncertainty model.
-    n_fractions : int (default: 500)
+    n_fractions : int (default: 30)
         The number of treatment fractions to consider for the uncertainty model.
     marginSize : float (default: 5)
         The PTV margin size in mm (isotropically), which is used to calculate the standard deviation of the Gaussian distribution
     simulateRandom : bool (default: False)
-        Whether the dose will be blurred to account random setup errors (if True, only systematic errors are considered in the uncertainty model,
-          as the blurring will already account for the random uncertainty effect)
+        Whether random setup errors are considered. If True, the dose is blurred with the random sigma and the scenarios are
+        sampled from the systematic sigma. If False, only systematic errors are considered and the dose is not blurred.
+        Not used with manual_input.
     sys_parameters : dict
         A dictionary containing the systematic setup error parameters of the Gaussian model:
         - 'mu_x': Mean in x direction (default: 0)
         - 'mu_y': Mean in y direction (default: 0)
         - 'mu_z': Mean in z direction (default: 0)
-        - 'sigma_x': Standard deviation in x direction (default: 5/3.2)
-        - 'sigma_y': Standard deviation in y direction (default: 5/3.2)
-        - 'sigma_z': Standard deviation in z direction (default: 5/3.2).
+        - 'sigma_x': Standard deviation in x direction (default: 5/2.5)
+        - 'sigma_y': Standard deviation in y direction (default: 5/2.5)
+        - 'sigma_z': Standard deviation in z direction (default: 5/2.5).
 
     rand_parameters : dict
         A dictionary to hold random setup error parameters of the Gaussian model:
