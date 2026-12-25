@@ -379,38 +379,6 @@ class ProbabilisticEvaluator:
         table = pd.DataFrame(rows, columns=headers)
         return table
 
-    def recomputePassingRateTable(self, df: pd.DataFrame):
-        """
-        Recompute cumulative passing rates in the table based on the success arrays and probabilities, allowing for dynamic updates if clinical goals are modified.
-
-        Parameters
-        ----------
-        df : pd.DataFrame
-            A DataFrame containing clinical goals, nominal values, passing rates, and cumulative passing rates if computed, along with the success array for each clinical goal.
-
-        Returns
-        -------
-        pd.DataFrame
-            An updated DataFrame with recomputed cumulative passing rates based on the success arrays and probabilities.
-
-        """
-
-        cumulative_success = np.ones(len(self.prob_list), dtype=bool)
-
-        cum_rates = []
-
-        for _, row in df.iterrows():
-            success = row["Success Array"]
-
-            cumulative_success = np.logical_and(cumulative_success, success)
-
-            cum = np.sum(self.prob_list[cumulative_success])
-            cum_rates.append(cum)
-
-        df["Cumulative Passing Rate"] = cum_rates
-
-        return df
-    
     @log_call(log_result=True)
     def blur_dose(self, dosemap: np.ndarray) -> np.ndarray:
         """
