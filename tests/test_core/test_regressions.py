@@ -6,6 +6,7 @@ Each test is small enough to run in a few seconds on a laptop; the synthetic dos
 
 import json
 import logging
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -364,3 +365,30 @@ def test_probability_beyond_the_limit_is_counted_at_the_edge(limit):
     np.random.seed(0)
     monte_carlo = sampler._computeVoronoiProbabilitiesMC(sampler.voronoiPoints, spacing, num_samples=1_000_000)
     assert np.allclose(analytical, monte_carlo, atol=3e-3)
+
+
+# ----------------------------------------------------------------------------- M5
+@pytest.mark.parametrize("margin,mass", [(3, 0.8), (5, 0.95), (6, 0.7), (6, 0.98), (8, 0.5), (8, 0.95)])
+def test_reduction_keeps_the_mass_and_whole_groups(margin, mass):
+    """At least the requested mass is kept, without splitting equally likely scenarios or keeping an extra group."""
+    model = Gaussian3DUncertaintyModel(marginSize=margin, n=28, simulateRandom=True)
+    bounds, spacing = np.array([10.0, 10.0, 10.0]), np.array([2.0, 2.0, 2.0])
+    full = VoronoiSampling(model, bounds, spacing)
+    kept = VoronoiSampling(model, bounds, spacing, probabilityMass=mass)
+
+    def groups(points):
+        return Counter(tuple(sorted(np.abs(p))) for p in points)
+
+    all_groups, kept_groups = groups(full.voronoiPoints), groups(kept.voronoiPoints)
+    assert all(all_groups[g] == n for g, n in kept_groups.items())
+    probabilities = kept.voronoiProbabilities
+    assert probabilities.sum() >= mass
+    assert probabilities[probabilities > probabilities.min()].sum() < mass
+
+
+def test_axes_with_another_limit_are_not_averaged():
+    model = Gaussian3DUncertaintyModel(marginSize=5, simulateRandom=False)
+    arguments = (model, np.array([2.0, 4.0, 4.0]), np.array([1.0, 1.0, 1.0]))
+    full, kept = VoronoiSampling(*arguments), VoronoiSampling(*arguments, probabilityMass=1.0)
+    expected = {tuple(p): q for p, q in zip(full.voronoiPoints, full.voronoiProbabilities)}
+    assert np.allclose(kept.voronoiProbabilities, [expected[tuple(p)] for p in kept.voronoiPoints])

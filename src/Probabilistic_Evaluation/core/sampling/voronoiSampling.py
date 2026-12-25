@@ -302,6 +302,9 @@ class VoronoiSampling(AbstractsamplingMethod):
         """
         Reduce the number of Voronoi scenarios based on a specified cumulative probability threshold.
 
+        The most likely scenarios are kept, until they hold at least the requested mass. All scenarios that
+        are as likely as the last one are kept too.
+
         Returns
         -------
         reduced_points : np.ndarray
@@ -313,23 +316,22 @@ class VoronoiSampling(AbstractsamplingMethod):
         if not (0 < self.probabilityMass <= 1):
             raise ValueError("Cumulative probability must be between 0 and 1.")
 
-        if self._computing_method == 'montecarlo':
-            # Cells that are images of each other under the symmetries of the lattice and of the
-            # uncertainty model have exactly the same probability; average their Monte Carlo estimates
-            # to remove the sampling noise (and to keep whole symmetry classes together when reducing).
-            keys = np.array([self._symmetry_key(p) for p in self._voronoiPoints])
-            unique_keys, inverse = np.unique(keys, axis=0, return_inverse=True)
-            inverse = np.asarray(inverse).ravel()
-            class_mean = np.bincount(inverse, weights=self._voronoiProbabilities) / np.bincount(inverse)
-            self._voronoiProbabilities = class_mean[inverse]
-            logger.debug(f"Averaged Monte Carlo probabilities over {len(unique_keys)} symmetry classes of {len(self._voronoiPoints)} Voronoi points.")
+        # Cells that are images of each other under the symmetries of the lattice and of the uncertainty
+        # model have exactly the same probability. Average their computed values to remove rounding
+        # differences and Monte Carlo noise, so that such a group is always kept or dropped as a whole.
+        keys = np.array([self._symmetry_key(p) for p in self._voronoiPoints])
+        unique_keys, inverse = np.unique(keys, axis=0, return_inverse=True)
+        inverse = np.asarray(inverse).ravel()
+        class_mean = np.bincount(inverse, weights=self._voronoiProbabilities) / np.bincount(inverse)
+        self._voronoiProbabilities = class_mean[inverse]
+        logger.debug(f"Averaged probabilities over {len(unique_keys)} symmetry classes of {len(self._voronoiPoints)} Voronoi points.")
 
         sorted_indices = np.argsort(self._voronoiProbabilities)[::-1]
         sorted_probabilities = self._voronoiProbabilities[sorted_indices]
         cumulative_probs = np.cumsum(sorted_probabilities)
 
-        # check what is the number of cells needed to reach the specified cumulative probability mass
-        num_cells = np.searchsorted(cumulative_probs, self.probabilityMass, side='right')
+        # smallest number of cells that together hold at least the requested mass (up to rounding)
+        num_cells = min(np.searchsorted(cumulative_probs, self.probabilityMass - 1e-12, side='left') + 1, len(cumulative_probs))
         if cumulative_probs.size and cumulative_probs[-1] < self.probabilityMass:
             logger.debug(
                 f"The requested probability mass {self.probabilityMass} exceeds the total mass of all {len(cumulative_probs)} Voronoi cells "
@@ -355,7 +357,7 @@ class VoronoiSampling(AbstractsamplingMethod):
 
         A sign flip along an axis is a symmetry when the model mean is zero on that axis (the lattice is
         symmetric about the origin by construction). Two axes are interchangeable when both have a zero
-        mean, the same grid spacing and the same standard deviation. Points that are not related by one
+        mean, the same grid spacing, maximum displacement and standard deviation. Points that are not related by one
         of these operations (e.g. (3,0,0) and (2,2,1), or (1,0,0) and (0,0,1) with different sigma or
         spacing on x and z) keep separate keys.
 
@@ -390,6 +392,7 @@ class VoronoiSampling(AbstractsamplingMethod):
                 interchangeable = (
                     zero_mean[i] and zero_mean[j]
                     and np.isclose(self._spacing[i], self._spacing[j])
+                    and np.isclose(self._max_displacements[i], self._max_displacements[j])
                     and sigma[i] is not None and sigma[j] is not None
                     and np.isclose(float(sigma[i]), float(sigma[j]))
                 )
