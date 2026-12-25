@@ -19,6 +19,8 @@ class AbstractClinicalGoal(ABC):
         The name of the mask defining the region of interest for the clinical goal.
     priority : int (default=0)
         Initial rank of the clinical goal, lowest first. It sets the starting order for the cumulative evaluation; the order can be changed in the results viewer.
+    probabilistic : bool (default=False)
+        Indicates if the goal is evaluated on every scenario to get a passing rate.
     valueList : list
         A list to store list of values computed for the clinical goal on each scenario.
     successList : list
@@ -54,18 +56,6 @@ class AbstractClinicalGoal(ABC):
     @prescription.setter
     def prescription(self, newPrescription: float):
         self._prescription = newPrescription
-
-    @property
-    def value(self) -> float:
-        return self._value
-
-    @value.setter
-    def value(self, newValue: float):
-        if newValue < 0:
-            raise ValueError("Clinical goal value cannot be negative.")
-        if self._value is not None:
-            self._achieved = None  # Reset achieved status
-        self._value = newValue
 
     @property
     def lower_is_better(self) -> bool:

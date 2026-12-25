@@ -145,3 +145,11 @@ def test_dmin_clinical_goal_instantiation(example_parameters):
 
     goal = DMinClinicalGoal(prescription, mask, maskName)
     assert isinstance(goal, DMinClinicalGoal)
+
+
+def test_probabilistic_option_in_constructor(goal_classes, example_parameters):
+    mask, maskName = example_parameters["mask"], example_parameters["maskName"]
+    for goal_class in goal_classes:
+        options = {"volume": 0.95, "dose": 30.0}  # each goal takes the one it needs
+        assert goal_class(0.95, mask, maskName, probabilistic=True, **options).probabilistic is True, goal_class.__name__
+        assert goal_class(0.95, mask, maskName, **options).probabilistic is False, goal_class.__name__
