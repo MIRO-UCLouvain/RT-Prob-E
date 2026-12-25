@@ -4,6 +4,7 @@ Each test is small enough to run in a few seconds on a laptop; the synthetic dos
 30^3 sphere with a 1 mm penumbra.
 """
 
+import json
 import logging
 
 import numpy as np
@@ -302,3 +303,29 @@ def test_sampler_without_spacing_cannot_be_used_alone():
     model = Gaussian3DUncertaintyModel(marginSize=5, simulateRandom=False)
     with pytest.raises(RuntimeError, match="no spacing"):
         VoronoiSampling(model, np.array([6.0, 6.0, 6.0])).analyticalSampling()
+
+
+# ----------------------------------------------------------------------------- M8
+def test_json_holds_settings_shifts_and_values(synthetic, sampler, tmp_path):
+    from Probabilistic_Evaluation.ui.resultsViewer import build_payload
+
+    patient = _patient(synthetic, ["np_oar", "p_tgt"])
+    evaluator = ProbabilisticEvaluator(patient, sampler, nThreads=2)
+    path = tmp_path / "result.json"
+    evaluator.saveTableToJSON(evaluator.evaluate(), str(path))
+    data = json.loads(path.read_text(encoding="utf-8"))
+
+    n = len(evaluator.scenarios)
+    assert len(data["Shift Array (mm)"]) == len(data["Probability Array"]) == n
+    nominal, probabilistic = data["Table"]
+    assert "Value Array" not in nominal
+    assert np.allclose(probabilistic["Value Array"], patient.clinicalGoalsList[1].valueList, atol=1e-5)
+    settings = data["Settings"]
+    assert settings["Uncertainty Model"]["Margin"] == 3
+    assert settings["Sampling"]["Number Of Scenarios"] == n
+    assert settings["Sampling"]["Requested Probability Mass"] == 0.99
+    assert settings["Dose"]["Spacing"] == [1.0, 1.0, 1.0]
+    assert set(settings["Code Version"]) == {"Package", "Git"}
+    # the viewer still reads the file
+    shown = build_payload({"result": {"data": data, "path": path}})[0]
+    assert len(shown["prob_rows"]) == 1 and len(shown["nominal_rows"]) == 1

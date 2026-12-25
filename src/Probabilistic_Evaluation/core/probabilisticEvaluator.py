@@ -2,7 +2,7 @@ from Probabilistic_Evaluation.core.sampling._abstractSamplingMethod import Abstr
 from Probabilistic_Evaluation.core.scenariosGenerator import ScenariosGenerator
 from Probabilistic_Evaluation.data import PatientData
 from Probabilistic_Evaluation.data import DVH
-from Probabilistic_Evaluation.utils import timed, Timer, shift_dose_for_enhanced_sampling
+from Probabilistic_Evaluation.utils import timed, Timer, shift_dose_for_enhanced_sampling, code_version
 from Probabilistic_Evaluation.logging_utils import logger, log_call, GroupedMemoryHandler
 
 import os
@@ -11,6 +11,7 @@ import threading
 import time
 import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import numpy as np
 import pandas as pd
 import scipy as sp
@@ -355,6 +356,7 @@ class ProbabilisticEvaluator:
         if cumulativeRelativePassingRates is not None:
             headers.append("Cumulative Relative Passing Rate")
         headers.append("Success Array")
+        headers.append("Value Array")
 
         nominal_value,nominal_success = self.computeNominalValues()
 
@@ -386,6 +388,7 @@ class ProbabilisticEvaluator:
                 if cumulativeRelativePassingRates is not None:
                     row["Cumulative Relative Passing Rate"] = cumulativeRelativePassingRates[k]
                 row["Success Array"] = goal.successList
+                row["Value Array"] = goal.valueList
             else:
                 row = {
                     "Mask Name": goal.maskName,
@@ -394,11 +397,12 @@ class ProbabilisticEvaluator:
                     "Nominal Success": nominal_success[i] if nominal_success[i] is not None else "N/A",
                     "Passing Rate": "N/A",
                     "Probabilistic Objective": goal.probabilistic,
-                    "Success Array": "N/A"
+                    "Success Array": "N/A",
+                    "Value Array": "N/A"
                 }
 
             rows.append(row)
-            logger.debug("Passing rate table row: " + ", ".join(f"{key}: {value}" for key, value in row.items() if key != "Success Array"))
+            logger.debug("Passing rate table row: " + ", ".join(f"{key}: {value}" for key, value in row.items() if key not in ("Success Array", "Value Array")))
 
         table = pd.DataFrame(rows, columns=headers)
         return table
@@ -494,7 +498,7 @@ class ProbabilisticEvaluator:
         """
         # create a new table without the success array column for better visualization
 
-        table = table.drop(columns=["Success Array", "Probability Array"])
+        table = table.drop(columns=["Success Array", "Value Array", "Probability Array"])
 
         passing_cols = [
             c for c in [
@@ -583,12 +587,50 @@ class ProbabilisticEvaluator:
         """
         if not save_success_array:
             table = table.drop(columns=["Success Array", "Probability Array"])
+        table = table.drop(columns=["Value Array"], errors="ignore")  # the values per scenario are only saved to JSON
         table.to_csv(filepath, index=False)
+
+    def runSettings(self) -> dict:
+        """
+        Collect the settings needed to repeat this evaluation.
+
+        Returns
+        -------
+        dict
+            Code version, date, uncertainty model, sampling and dose settings. Lengths are in mm and doses in Gy.
+        """
+        model = self.sampler.UncertaintyModel
+        manual_input = getattr(model, "manual_input", None)
+        return {
+            "Code Version": code_version(),
+            "Date": datetime.now().isoformat(timespec="seconds"),
+            "Uncertainty Model": {
+                "Name": model.name,
+                "Margin": getattr(model, "marginSize", None) if manual_input is None else None,  # not used with manual input
+                "Manual Input": manual_input,
+                "Number Of Fractions": getattr(model, "n_fractions", None),
+                "Systematic (scenarios)": model.sys_parameters,
+                "Random (dose blurring)": model.rand_parameters,
+            },
+            "Sampling": {
+                "Method": type(self.sampler).__name__,
+                "Maximum Displacement": getattr(self.sampler, "_max_displacements", None),
+                "Requested Probability Mass": getattr(self.sampler, "probabilityMass", None),
+                "Enhanced": getattr(self.sampler, "enhanced", None),
+                "Number Of Scenarios": len(self.scenarios),
+            },
+            "Dose": {
+                "Spacing": np.asarray(self.patientData.spacing),
+                "Grid Size": self.patientData.doseImage.shape,
+                "Prescribed Dose": self.patientData.prescribedDose,
+            },
+        }
 
     @log_call(log_result=True)
     def saveTableToJSON(self, table: pd.DataFrame, filepath: str = "passing_rate_table.json"):
         """
-        Save passing rate results as a compact but human-readable JSON file.
+        Save passing rate results as a compact but human-readable JSON file, together with the settings
+        needed to repeat the run and the shift (in mm) and goal values of every scenario.
 
         Parameters
         ----------
@@ -639,11 +681,14 @@ class ProbabilisticEvaluator:
         for row in exported_table.to_dict(orient="records"):
             cleaned_row = _json_safe(row)
             is_probabilistic = bool(cleaned_row.get("Probabilistic Objective", False))
+            if is_probabilistic and "Value Array" in cleaned_row:
+                cleaned_row["Value Array"] = [round(v, 5) for v in cleaned_row["Value Array"]]
 
             # For non-probabilistic objectives, remove probabilistic metrics.
             if not is_probabilistic:
                 for key in [
                     "Success Array",
+                    "Value Array",
                     "Passing Rate",
                     "Cumulative Passing Rate",
                     "Cumulative Relative Passing Rate",
@@ -657,7 +702,9 @@ class ProbabilisticEvaluator:
         payload = {
             "Probability Mass": float(np.sum(self.prob_list)),
             "Patient ID": self.patientData.patientID,
+            "Settings": _json_safe(self.runSettings()),
             "Probability Array": _json_safe(np.array(self.prob_list)),
+            "Shift Array (mm)": _json_safe(np.round([s.displacement * np.asarray(self.patientData.spacing) for s in self.scenarios], 5)),
             "Table": table_records,
         }
 

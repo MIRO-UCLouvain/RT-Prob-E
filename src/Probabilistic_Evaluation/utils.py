@@ -2,12 +2,41 @@ import numpy as np
 import time
 import threading
 import warnings
+import subprocess
 from functools import wraps
+from importlib import metadata
+from pathlib import Path
 
 from skimage.draw import polygon2mask
 from scipy.ndimage import shift, gaussian_filter, affine_transform
 
 from Probabilistic_Evaluation.logging_utils import log_call, logger
+
+def code_version() -> dict:
+    """
+    Version of this package, to store with the results.
+
+    Returns
+    -------
+    dict
+        "Package": the installed version. "Git": the commit, ending in "-dirty" when there are uncommitted
+        changes. Each is None when it is not known, for example without git.
+    """
+    try:
+        package = metadata.version("Prob-E")
+    except metadata.PackageNotFoundError:
+        package = None
+
+    def git(*arguments):
+        command = ["git", "--no-optional-locks", "-C", str(Path(__file__).parent), *arguments]
+        return subprocess.run(command, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+
+    try:
+        git("ls-files", "--error-unmatch", Path(__file__).name)  # fails when installed inside another repository
+        commit = git("describe", "--always", "--dirty")
+    except (OSError, subprocess.SubprocessError):
+        commit = None
+    return {"Package": package, "Git": commit}
 
 def shift_dose_image(doseImage, shift):
     """
