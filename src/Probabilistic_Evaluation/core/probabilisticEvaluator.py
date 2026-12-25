@@ -80,12 +80,15 @@ class ProbabilisticEvaluator:
     def evaluate(self) -> pd.DataFrame:
         """
         Evaluate scenarios and compute clinical goal values and passing rates.
+        Goals for the dose to a larger volume than the structure has are ignored, with an error message.
 
         Returns
         -------
         pd.DataFrame
             A DataFrame containing clinical goals, nominal values, passing rates, and cumulative passing rates if computed
         """
+        self.patientData.ignoreUnreachableGoals()
+
         if self.sampler.UncertaintyModel.rand_parameters is not None:
             self.blurred_dose = self.blur_dose(self.patientData.doseImage)
             logger.debug(f"Blurred dose computed for patient {self.patientData.patientID}")

@@ -51,6 +51,12 @@ class DCCClinicalGoal(AbstractClinicalGoal):
             comparison = ">="
         return f"D{self.volume:.6g}cc{comparison}{self.prescription}"
 
+    def is_reachable(self, structure_volume: float) -> bool:
+        """
+        Tell if the structure (volume in cc) is at least as large as the volume of the goal.
+        """
+        return self.volume <= structure_volume
+
     def compute_value(self, dvh) -> float:
         """
         Compute the dose corresponding to the specified volume from the DVH.

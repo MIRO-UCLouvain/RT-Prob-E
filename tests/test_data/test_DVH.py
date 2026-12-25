@@ -167,10 +167,9 @@ def test_dvh_invalid_Dcc_Vcc(easy_dvh):
         dvh.computeVcc(-5)
 
 
-def test_dvh_Dcc_beyond_structure_volume_returns_Dmin(easy_dvh):
-    # a volume larger than the structure cannot be reached: the dose to "at least that volume" is Dmin
-    dvh = easy_dvh
-    assert dvh.computeDcc(2000) == dvh.DMin
+def test_dvh_Dcc_beyond_structure_volume_is_an_error(easy_dvh):
+    with pytest.raises(ValueError, match="exceeds the structure volume"):
+        easy_dvh.computeDcc(2000)
 
 
 def test_dose_to_the_whole_volume_is_the_minimum_dose():

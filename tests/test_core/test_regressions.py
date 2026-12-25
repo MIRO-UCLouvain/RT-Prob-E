@@ -47,7 +47,7 @@ def _patient(synthetic, order):
             g = DMaxClinicalGoal(20.0, masks["OAR"], "OAR", True, 0)
             g.probabilistic = True
             goals.append(g)
-        elif kind == "p_bad":  # 5 cc requested on a 0.15 cc structure -> Dmin (no exception)
+        elif kind == "p_bad":  # 5 cc requested on a 0.15 cc structure -> ignored
             g = DCCClinicalGoal(30.0, masks["OAR"], "OAR", True, 0, volume=5.0)
             g.probabilistic = True
             goals.append(g)
@@ -95,11 +95,19 @@ def test_worker_exception_is_raised_not_swallowed(synthetic, sampler, monkeypatc
     assert isinstance(excinfo.value.__cause__, ZeroDivisionError)
 
 
-def test_unreachable_absolute_volume_does_not_crash_the_run(synthetic, sampler):
-    """M4: D5cc on a 0.15 cc structure evaluates to Dmin in every scenario instead of raising."""
-    table = ProbabilisticEvaluator(_patient(synthetic, ["p_bad"]), sampler, nThreads=2).evaluate()
-    assert 0.0 <= table.iloc[0]["Passing Rate"] <= 1.0
-    assert not np.isnan(table.iloc[0]["Passing Rate"])
+@pytest.mark.parametrize("order", [["p_bad"], ["np_oar", "p_bad", "p_tgt"]])
+def test_goal_on_a_too_small_structure_is_ignored(synthetic, sampler, order, caplog, monkeypatch):
+    """D5cc on a 0.15 cc structure is left out with an error message; the other goals are not affected."""
+    monkeypatch.setattr(logging.getLogger("ProbEval"), "propagate", True)
+    table = ProbabilisticEvaluator(_patient(synthetic, order), sampler, nThreads=2).evaluate()
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(messages) == 1 and "D5cc" in messages[0] and "OAR" in messages[0]
+    expected = [kind for kind in order if kind != "p_bad"]
+    assert len(table) == len(expected)
+    if expected:
+        reference = ProbabilisticEvaluator(_patient(synthetic, expected), sampler, nThreads=2).evaluate()
+        assert table["Passing Rate"].tolist() == reference["Passing Rate"].tolist()
+        assert table["Nominal Value"].tolist() == reference["Nominal Value"].tolist()
 
 
 # ----------------------------------------------------------------------------- H1

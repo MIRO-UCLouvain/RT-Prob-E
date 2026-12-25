@@ -100,6 +100,13 @@ class AbstractClinicalGoal(ABC):
     def __str__(self):
         pass
 
+    def is_reachable(self, structure_volume: float) -> bool:
+        """
+        Tell if the goal can be calculated for a structure of this volume (in cc). Always True, unless the goal
+        asks for the dose to an absolute volume.
+        """
+        return True
+
     @abstractmethod
     def compute_value(self, dvh) -> float:
         """

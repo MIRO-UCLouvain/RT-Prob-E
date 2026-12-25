@@ -25,6 +25,8 @@ class PatientData:
     -------
     getClinicalGoalsForStructure(structureName: str) -> list
         Returns a list of clinical goals associated with the specified structure name.
+    ignoreUnreachableGoals()
+        Removes the goals that ask for the dose to a larger volume than their structure has.
     getMask(structureName: str) -> np.ndarray
         Returns the mask array for the specified structure name.
     resample(newSpacing: np.ndarray)
@@ -95,6 +97,24 @@ class PatientData:
     @property
     def probabilisticGoalsList(self) -> list:
         return self._probabilisticGoalsList
+
+    def ignoreUnreachableGoals(self):
+        """
+        Remove the goals that ask for the dose to a larger volume than their structure has (e.g. D5cc on 2 cc), with an
+        error message for each of them. All other goals are kept.
+        """
+        unreachable = set()
+        for goal in {id(g): g for g in [*self._clinicalGoalsList, *self._probabilisticGoalsList]}.values():
+            mask = self._maskDict.get(goal.maskName)
+            if mask is None:
+                continue
+            volume = np.sum(mask) * np.prod(self._spacing) / 1000.0  # convert mm^3 to cc, as in DVH
+            if not goal.is_reachable(volume):
+                logger.error(f"Clinical goal {goal} for {goal.maskName} is ignored: the structure is only {volume:.4f} cc.")
+                unreachable.add(id(goal))
+        if unreachable:
+            self._clinicalGoalsList = [goal for goal in self._clinicalGoalsList if id(goal) not in unreachable]
+            self._probabilisticGoalsList = [goal for goal in self._probabilisticGoalsList if id(goal) not in unreachable]
 
     def getClinicalGoalsForStructure(self, structureName: str) -> list:
         """
