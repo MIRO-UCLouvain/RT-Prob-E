@@ -15,7 +15,7 @@ from Probabilistic_Evaluation.core.sampling.voronoiSampling import VoronoiSampli
 from Probabilistic_Evaluation.data import PatientData, ROIContour
 from Probabilistic_Evaluation.data.clinicalGoals import DCCClinicalGoal, DMaxClinicalGoal, DMeanClinicalGoal, DXClinicalGoal
 from Probabilistic_Evaluation.data.uncertaintyModel._Gaussian3D import Gaussian3DUncertaintyModel
-from Probabilistic_Evaluation.utils import get_partial_volume_mask, resampling_grid
+from Probabilistic_Evaluation.utils import get_partial_volume_mask, resampling_grid, shift_dose_for_enhanced_sampling, shift_dose_image
 
 logging.getLogger("ProbEval").addHandler(logging.NullHandler())
 
@@ -339,3 +339,15 @@ def test_goal_labels_keep_small_differences():
     assert labels == ["D0.03cc<=45.0", "D0.035cc<=45.0", "D0.04cc<=45.0"]
     assert str(DXClinicalGoal(50.0, mask, "TGT", False, 0, volume=0.9995)) == "D99.95%>=50.0"
     assert str(DXClinicalGoal(50.0, mask, "TGT", False, 0, volume=0.07)) == "D7%>=50.0"
+
+
+# ----------------------------------------------------------------------------- M2
+@pytest.mark.parametrize("shift", [(3, 0, -2), (-1, 4, 5), (0, 0, 0), (-15, 2, 40)])
+def test_shifted_dose_does_not_wrap_around(shift):
+    dose = np.random.default_rng(0).random((10, 12, 14))
+    source = np.ix_(*[np.clip(np.arange(n) - k, 0, n - 1) for n, k in zip(dose.shape, shift)])
+    assert np.array_equal(shift_dose_image(dose, shift), dose[source])
+
+
+def test_half_voxel_shift_keeps_the_edge_dose():
+    assert np.allclose(shift_dose_for_enhanced_sampling(np.full((5, 5, 5), 60.0)), 60.0)

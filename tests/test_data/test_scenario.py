@@ -67,7 +67,7 @@ def test_compute_shifted_image_updates_dose_image():
     scenario = Scenario(displacement=displacement, probability=0.5)
     scenario.compute_shifted_image(initial_dose_image, displacement)
     assert scenario.doseImage is not None
-    expected_shifted_image = np.roll(initial_dose_image, shift=(1, 1, 1), axis=(0, 1, 2))
+    expected_shifted_image = np.pad(initial_dose_image, 1, mode='edge')[:-2, :-2, :-2]  # edge dose, no wrap-around
     assert np.array_equal(scenario.doseImage, expected_shifted_image)
     assert not np.array_equal(scenario.doseImage, initial_dose_image)
 
@@ -87,7 +87,7 @@ def test_compute_shifted_image_with_negative_displacement():
     scenario = Scenario(displacement=displacement, probability=0.5)
     scenario.compute_shifted_image(initial_dose_image, displacement)
     assert scenario.doseImage is not None
-    expected_shifted_image = np.roll(initial_dose_image, shift=(-1, -1, -1), axis=(0, 1, 2))
+    expected_shifted_image = np.pad(initial_dose_image, 1, mode='edge')[2:, 2:, 2:]  # edge dose, no wrap-around
     assert np.array_equal(scenario.doseImage, expected_shifted_image)
     assert not np.array_equal(scenario.doseImage, initial_dose_image)
 
