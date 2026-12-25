@@ -24,29 +24,55 @@ class VoronoiSampling(AbstractsamplingMethod):
     probabilityMass : float
         The cumulative probability mass to retain when reducing the number of scenarios (between 0 and 1).
 
+    Notes
+    -----
+    max_displacements and spacing are in mm. When spacing is given, ProbabilisticEvaluator resamples the dose
+    and the masks to it. Leave spacing out to use the dose spacing: the Voronoi points are then generated when
+    ProbabilisticEvaluator calls set_spacing.
+
     Methods
     -------
+    set_spacing(spacing: np.ndarray):
+        Use this grid spacing and regenerate the Voronoi points if it differs from the current one.
     MCsampling(N_samples: int):
         Perform Monte Carlo sampling based on the Voronoi points and their probabilities.
     analyticalSampling():
         Retrieve the precomputed Voronoi points and their probabilities.
     """
 
-    def __init__(self, uncertaintyModel: AbstractUncertaintyModel, max_displacements: np.ndarray, spacing: np.ndarray,probabilityMass:float=None, enhancedSampling: bool = False):
+    def __init__(self, uncertaintyModel: AbstractUncertaintyModel, max_displacements: np.ndarray, spacing: np.ndarray = None, probabilityMass:float=None, enhancedSampling: bool = False):
         super().__init__(uncertaintyModel)
-        if max_displacements.shape != spacing.shape:
-            raise ValueError("max_displacements and spacing must have the same shape.")
         self._voronoiPoints = None
         self._voronoiProbabilities = None
         self.probabilityMass = probabilityMass
         self.enhanced = enhancedSampling
-        self._spacing = np.asarray(spacing, dtype=float)  # mm per grid step, per axis
+        self._max_displacements = np.asarray(max_displacements, dtype=float)  # mm, per axis
+        self._spacing = None  # mm per grid step, per axis; None until set_spacing is called
         self._computing_method = 'analytical'  # Default computing method
         logger.info(f"Voronoi sampling initialized with total probability mass: {self.probabilityMass}, enhanced sampling grid: {self.enhanced}" )
-        self._generateVoronoiSampling(max_displacements, spacing)
+        if spacing is not None:
+            self.requestedSpacing = np.asarray(spacing, dtype=float)
+            self.set_spacing(spacing)
 
-        
-        
+    def set_spacing(self, spacing: np.ndarray):
+        """
+        Use this grid spacing and regenerate the Voronoi points and probabilities if it differs from the current one.
+
+        Parameters
+        ----------
+        spacing : np.ndarray
+            The grid spacing in mm, per axis.
+        """
+        spacing = np.asarray(spacing, dtype=float)
+        if self._max_displacements.shape != spacing.shape:
+            raise ValueError("max_displacements and spacing must have the same shape.")
+        if self._spacing is not None:
+            if np.allclose(self._spacing, spacing, rtol=0, atol=1e-3):
+                return
+            logger.info(f"Sampler spacing changed from {self._spacing} mm to {spacing} mm: scenarios are generated again.")
+        self._spacing = spacing
+        self._generateVoronoiSampling(self._max_displacements, spacing)
+
     @property
     def voronoiPoints(self) -> np.ndarray:
         """Voronoi points generated within the specified bounds and spacing."""
@@ -235,6 +261,7 @@ class VoronoiSampling(AbstractsamplingMethod):
         probs : np.ndarray
             The probabilities associated with the sampled points.
         """
+        self._check_generated()
         N_samples = kwargs.get('N_samples', 10000)
         Nmax = self._voronoiPoints.shape[0]
         indexes = np.random.choice(Nmax, p=self._voronoiProbabilities, size=N_samples)
@@ -256,8 +283,13 @@ class VoronoiSampling(AbstractsamplingMethod):
         voronoiProbabilities : np.ndarray
             The probabilities associated with each Voronoi point.
         """
-
+        self._check_generated()
         return self._voronoiPoints, self._voronoiProbabilities
+
+    def _check_generated(self):
+        """Raise a clear error if the sampler is used before its spacing is known."""
+        if self._voronoiPoints is None:
+            raise RuntimeError("The sampler has no spacing yet: pass spacing, call set_spacing, or use the sampler in ProbabilisticEvaluator.")
 
     @log_call(log_result=True)
     def reduceNumberOfScenarios(self):

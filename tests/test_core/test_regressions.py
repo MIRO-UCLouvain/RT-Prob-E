@@ -269,3 +269,52 @@ def test_viewer_formats_nominal_values_with_the_goal_unit():
     payload = build_payload({"x": {"data": {"Probability Array": [1.0], "Probability Mass": 1.0, "Table": table}, "path": Path("x.json")}})
     shown = [row["nominal"] for row in payload[0]["nominal_rows"]]
     assert shown == ["0.42cc", "50.40Gy", "97.12%", "N/A"]  # two decimals, unit from the goal
+
+
+# ----------------------------------------------------------------------------- H2
+def test_sampler_without_spacing_follows_each_dose(synthetic):
+    """Without a spacing the sampler uses the dose spacing, also when it is used again for another patient."""
+    model = Gaussian3DUncertaintyModel(marginSize=5, simulateRandom=False)
+    bounds = np.array([6.0, 5.0, 6.0])
+    used = VoronoiSampling(model, bounds)
+    for spacing in (np.array([2.0, 2.5, 3.0]), np.array([1.0, 1.0, 1.0])):
+        patient = _patient(synthetic, ["p_tgt"])
+        patient.spacing = spacing
+        evaluator = ProbabilisticEvaluator(patient, used, nThreads=1)
+        expected = VoronoiSampling(model, bounds, spacing)
+        assert np.array_equal([s.displacement for s in evaluator.scenarios], expected.voronoiPoints)
+        assert np.allclose(evaluator.prob_list, expected.voronoiProbabilities)
+        assert patient.doseImage is synthetic[0]  # not resampled
+
+
+@pytest.mark.parametrize("new_spacing", [np.array([1.0, 1.0, 1.0]), np.array([2.0, 1.5, 3.0])])
+def test_dose_and_masks_are_resampled_to_the_sampler_spacing(new_spacing):
+    """A spacing given to the sampler sets the evaluation grid; positions, volumes and shared masks are kept."""
+    old_spacing = np.array([2.0, 2.0, 2.5])
+    shape = (30, 28, 24)
+    x, y, z = [(np.arange(n) + 0.5) * s for n, s in zip(shape, old_spacing)]
+    dose = np.broadcast_to((10 + 0.5 * x)[:, None, None], shape).astype(np.float32)  # linear in x: position is readable
+    mask = np.zeros(shape, dtype=bool)
+    mask[8:20, 8:20, 8:16] = True
+    patient = PatientData(dose, {"ROI": mask}, old_spacing)
+    goal = DMeanClinicalGoal(20.0, mask, "ROI", True, 0)
+    goal.probabilistic = True
+    patient.clinicalGoalsList = [goal]
+
+    model = Gaussian3DUncertaintyModel(marginSize=5, simulateRandom=False)
+    ProbabilisticEvaluator(patient, VoronoiSampling(model, np.array([3.0, 3.0, 3.0]), new_spacing), nThreads=1)
+
+    assert np.allclose(patient.spacing, new_spacing)
+    new = patient.maskDict["ROI"]
+    assert new.shape == patient.doseImage.shape
+    assert goal.mask is new
+    assert np.isclose(new.sum() * new_spacing.prod(), mask.sum() * old_spacing.prod(), rtol=1e-4)
+    centres = (np.arange(new.shape[0]) + 0.5) * new_spacing[0]
+    assert np.allclose(patient.doseImage[3:-3, 10, 5], (10 + 0.5 * centres)[3:-3], atol=1e-3)
+    assert np.isclose(np.average(patient.doseImage, weights=new), np.average(dose, weights=mask), atol=1e-3)
+
+
+def test_sampler_without_spacing_cannot_be_used_alone():
+    model = Gaussian3DUncertaintyModel(marginSize=5, simulateRandom=False)
+    with pytest.raises(RuntimeError, match="no spacing"):
+        VoronoiSampling(model, np.array([6.0, 6.0, 6.0])).analyticalSampling()

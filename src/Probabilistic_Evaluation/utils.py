@@ -114,6 +114,39 @@ def resample_image(imageArray, spacing, origin, newSpacing, newGridSize, newOrig
     )
 
 
+def resample_mask(mask, spacing, newSpacing, newGridSize):
+    """
+    Resample a (partial volume) mask onto a grid with the same corner, by the overlap of the old and new voxels.
+
+    Unlike interpolation this keeps the volume of the structure and does not smear its edges.
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        3D mask with values between 0 and 1, axis order (x, y, z).
+    spacing : array-like
+        Current voxel spacing in mm (x, y, z).
+    newSpacing : array-like
+        Target voxel spacing in mm (x, y, z).
+    newGridSize : array-like
+        Target number of voxels (x, y, z), as returned by resampling_grid.
+
+    Returns
+    -------
+    np.ndarray
+        Resampled mask (float32) of shape ``newGridSize``.
+    """
+    result = np.asarray(mask, dtype=np.float32)
+    for axis in range(3):
+        old_edges = np.arange(mask.shape[axis] + 1) * float(spacing[axis])
+        new_edges = np.arange(newGridSize[axis] + 1) * float(newSpacing[axis])
+        overlap = np.minimum(new_edges[1:, None], old_edges[None, 1:]) - np.maximum(new_edges[:-1, None], old_edges[None, :-1])
+        overlap[overlap < 1e-6] = 0.0  # no overlap, or only floating point noise
+        fraction = (overlap / float(newSpacing[axis])).astype(np.float32)
+        result = np.moveaxis(np.tensordot(fraction, result, axes=(1, axis)), 0, axis)
+    return result
+
+
 def resampling_grid(gridSize, spacing, origin, newSpacing):
     """
     Target grid for resampling an image onto a new voxel spacing while keeping its physical extent.

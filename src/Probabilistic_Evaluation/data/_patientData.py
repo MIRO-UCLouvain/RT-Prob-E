@@ -1,5 +1,6 @@
 import numpy as np
 from Probabilistic_Evaluation.logging_utils import logger, log_call
+from Probabilistic_Evaluation.utils import resample_image, resample_mask, resampling_grid
 
 class PatientData:
     """
@@ -26,6 +27,8 @@ class PatientData:
         Returns a list of clinical goals associated with the specified structure name.
     getMask(structureName: str) -> np.ndarray
         Returns the mask array for the specified structure name.
+    resample(newSpacing: np.ndarray)
+        Resamples the dose, the masks and the masks of the clinical goals to a new spacing.
     """
 
     def __init__(self, doseImage: np.ndarray, maskDict: dict, spacing: np.ndarray, patientID= None,prescribedDose=None):
@@ -130,3 +133,38 @@ class PatientData:
         if mask is None:
             raise KeyError(f"Structure '{structureName}' not found in maskDict.")
         return mask
+
+    def resample(self, newSpacing: np.ndarray):
+        """
+        Resample the dose, the masks and the masks of the clinical goals to a new spacing, on one common grid.
+
+        Does nothing when the spacing is already equal (within 0.001 mm). The masks are resampled from voxels,
+        which keeps their volume but not detail smaller than the old voxels: import the data at the new spacing
+        when the contours are available.
+
+        Parameters
+        ----------
+        newSpacing : np.ndarray
+            The new voxel spacing in mm (x, y, z).
+        """
+        spacing = np.asarray(self._spacing, dtype=float)
+        newSpacing = np.asarray(newSpacing, dtype=float)
+        if np.allclose(spacing, newSpacing, rtol=0, atol=1e-3):
+            return
+        logger.warning(f"Dose and masks are resampled from {spacing} mm to {newSpacing} mm. Masks are more accurate when the data is imported at this spacing.")
+
+        origin = spacing / 2  # voxel centres measured from the grid corner, which stays in place
+        newGridSize, newOrigin = resampling_grid(self._doseImage.shape, spacing, origin, newSpacing)
+        self._doseImage = resample_image(self._doseImage, spacing, origin, newSpacing, newGridSize, newOrigin)
+
+        # goals normally share their mask array with maskDict: resample every array once and keep it shared
+        resampled = {}
+        def new_mask(mask):
+            if id(mask) not in resampled:
+                resampled[id(mask)] = (mask, resample_mask(mask, spacing, newSpacing, newGridSize))
+            return resampled[id(mask)][1]
+        self._maskDict = {name: new_mask(mask) for name, mask in self._maskDict.items()}
+        for goal in {id(g): g for g in [*self._clinicalGoalsList, *self._probabilisticGoalsList]}.values():
+            goal.mask = new_mask(goal.mask)
+        self._spacing = newSpacing
+

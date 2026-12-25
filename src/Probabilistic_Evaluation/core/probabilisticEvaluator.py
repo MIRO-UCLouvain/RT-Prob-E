@@ -52,6 +52,11 @@ class ProbabilisticEvaluator:
     def __init__(self, PatientData:PatientData, sampler:AbstractsamplingMethod,**kwargs):
         self.patientData = PatientData
         self.sampler = sampler
+        # shifts are stored in sampler grid steps but applied as dose voxels, so both need the same spacing:
+        # a spacing given to the sampler sets the grid of the dose and the masks, otherwise the sampler follows the dose
+        if self.sampler.requestedSpacing is not None:
+            self.patientData.resample(self.sampler.requestedSpacing)
+        self.sampler.set_spacing(self.patientData.spacing)
         # doses are assumed to be in Gy and never above 100 Gy (the DVH bins stop at 101 Gy)
         max_dose = np.max(self.patientData.doseImage)
         if max_dose > 100:
