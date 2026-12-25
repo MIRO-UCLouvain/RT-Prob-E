@@ -419,6 +419,11 @@ def readDicomDose(filePath) -> DoseImage:
     elif str(doseUnits).strip().upper() != 'GY':
         raise ValueError(f"RTDOSE {filePath} has DoseUnits '{doseUnits}', but the evaluation needs dose in Gy.")
 
+    # the evaluation needs the dose of the whole plan, not of for example one beam or fraction
+    doseSummationType = getattr(ds, 'DoseSummationType', None)
+    if str(doseSummationType).strip().upper() != 'PLAN':
+        logger.warning(f"RTDOSE {filePath} has DoseSummationType '{doseSummationType}' instead of 'PLAN': check that this is the dose of the whole plan.")
+
     doseScaling = float(getattr(ds, 'DoseGridScaling', 1.0))
     # pixel_array shape is (frames, rows, cols) i.e. (z, y, x)
     stack = ds.pixel_array.astype(np.float32) * doseScaling
@@ -439,7 +444,7 @@ def readDicomDose(filePath) -> DoseImage:
     gridSize = np.array(imageArray.shape, dtype=int)
     logger.debug(
         f"Read RTDOSE {filePath}: grid {gridSize}, spacing {spacing}, origin {origin}, DoseUnits {getattr(ds, 'DoseUnits', None)}, "
-        f"DoseType {getattr(ds, 'DoseType', None)}, DoseSummationType {getattr(ds, 'DoseSummationType', None)}, "
+        f"DoseType {getattr(ds, 'DoseType', None)}, DoseSummationType {doseSummationType}, "
         f"DoseGridScaling {getattr(ds, 'DoseGridScaling', 'absent (1.0 used)')}, max dose {np.max(imageArray):.3f}."
     )
 

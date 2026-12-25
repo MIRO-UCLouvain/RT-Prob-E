@@ -41,11 +41,11 @@ def _write(path, sopClassUID, modality, **elements):
     return path
 
 
-def _dose(path):
+def _dose(path, **elements):
     frames = np.arange(24, dtype=np.uint16).reshape(4, 2, 3)  # (z, y, x)
     return _write(path, RTDOSE, "RTDOSE", Rows=2, Columns=3, NumberOfFrames=4, PixelSpacing=[2.0, 2.0],
                   GridFrameOffsetVector=[0.0, 2.0, 4.0, 6.0], ImagePositionPatient=[0.0, 0.0, 0.0],
-                  DoseGridScaling=0.01, PixelData=frames.tobytes(), **PIXEL_MODULE)
+                  DoseGridScaling=0.01, PixelData=frames.tobytes(), **{"DoseSummationType": "PLAN", **PIXEL_MODULE, **elements})
 
 
 def _struct(path):
@@ -129,6 +129,15 @@ def test_ambiguous_or_missing_files_raise_before_any_image_is_read(patientFolder
     reader = DicomReader()
     reader.load_dicom_series(patientFolder, doseFile=str(patientFolder / "plan2" / "RD.dcm"))
     assert reader.RTDOSE.shape == (3, 2, 4)
+
+
+@pytest.mark.parametrize("summationType, warns", [("PLAN", False), ("BEAM", True), ("FRACTION", True), (None, True)])
+def test_dose_that_is_not_of_the_whole_plan_gives_a_warning(tmp_path, monkeypatch, summationType, warns):
+    warnings = []
+    monkeypatch.setattr(dicomIO.logger, "warning", warnings.append)
+    dose = dicomIO.readDicomDose(_dose(tmp_path / "RD.dcm", DoseUnits="GY", DoseSummationType=summationType))
+    assert dose.imageArray.shape == (3, 2, 4)
+    assert len(warnings) == int(warns)
 
 
 # ----------------------------------------------------------------------------- resampling
