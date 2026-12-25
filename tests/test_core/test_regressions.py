@@ -14,7 +14,7 @@ from Probabilistic_Evaluation.core.sampling.voronoiSampling import VoronoiSampli
 from Probabilistic_Evaluation.data import PatientData, ROIContour
 from Probabilistic_Evaluation.data.clinicalGoals import DCCClinicalGoal, DMaxClinicalGoal, DMeanClinicalGoal, DXClinicalGoal
 from Probabilistic_Evaluation.data.uncertaintyModel._Gaussian3D import Gaussian3DUncertaintyModel
-from Probabilistic_Evaluation.utils import get_partial_volume_mask, resampling_grid, shift_dose_image
+from Probabilistic_Evaluation.utils import get_partial_volume_mask, resampling_grid
 
 logging.getLogger("ProbEval").addHandler(logging.NullHandler())
 
@@ -98,22 +98,6 @@ def test_unreachable_absolute_volume_does_not_crash_the_run(synthetic, sampler):
     table = ProbabilisticEvaluator(_patient(synthetic, ["p_bad"]), sampler, nThreads=2).evaluate()
     assert 0.0 <= table.iloc[0]["Passing Rate"] <= 1.0
     assert not np.isnan(table.iloc[0]["Passing Rate"])
-
-
-# ----------------------------------------------------------------------------- C4
-def test_voxelwise_min_max_are_thread_safe(synthetic):
-    dose, masks = synthetic
-    model = Gaussian3DUncertaintyModel(marginSize=3, simulateRandom=False)
-    full = VoronoiSampling(model, np.array([2.0, 2.0, 2.0]), np.array([1.0, 1.0, 1.0]), probabilityMass=None, enhancedSampling=False)
-    ref_min, ref_max = dose.copy(), np.zeros_like(dose)
-    for point in full.voronoiPoints:
-        shifted = shift_dose_image(dose, tuple(point))
-        ref_min, ref_max = np.minimum(ref_min, shifted), np.maximum(ref_max, shifted)
-    for _ in range(3):
-        ev = ProbabilisticEvaluator(_patient(synthetic, ["p_tgt"]), full, nThreads=16, computeVWMin=True, computeVWMax=True)
-        ev.evaluate()
-        assert np.array_equal(ev.VWMin, ref_min)
-        assert np.array_equal(ev.VWMax, ref_max)
 
 
 # ----------------------------------------------------------------------------- H1

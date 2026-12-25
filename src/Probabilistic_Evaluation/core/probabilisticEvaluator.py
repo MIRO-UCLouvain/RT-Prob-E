@@ -26,20 +26,12 @@ class ProbabilisticEvaluator:
         Patient data object containing dose, masks, and clinical goals.
     sampler : AbstractsamplingMethod
         Sampling method used to generate scenarios.
-    computeVWMin : bool, optional
-        Whether to compute voxel-wise minimum dose across scenarios.
-    computeVWMax : bool, optional
-        Whether to compute voxel-wise maximum dose across scenarios.
     computeCumulativePassingRates : bool, optional
         Whether to compute cumulative passing rates.
     scenarios : list
         A list of generated scenarios for evaluation.
     prob_list : np.ndarray
         An array of probabilities corresponding to each scenario.
-    VWMin : np.ndarray or None
-        Voxel-wise minimum dose image across scenarios, if computeVWMin is True.
-    VWMax : np.ndarray or None
-        Voxel-wise maximum dose image across scenarios, if computeVWMax is True.
     nominal_index : int or None
         The index of the nominal scenario (displacement close to [0,0,0]),
         or None if no nominal scenario is found.
@@ -62,15 +54,9 @@ class ProbabilisticEvaluator:
         if max_dose > 100:
             raise ValueError(f"Maximum dose is {max_dose:.1f}, but doses must be in Gy and at most 100 Gy. Is the dose in cGy?")
         self.scenarios = ScenariosGenerator(sampling_method=self.sampler).scenarios_list
-        self.computeVWMin = kwargs.get('computeVWMin', False)
-        self.computeVWMax = kwargs.get('computeVWMax', False)
         self.computeCumulativePassingRates = kwargs.get('computeCumulativePassingRate', True)
 
         self.prob_list = np.array([s.probability for s in self.scenarios])
-
-        self.VWMin = None
-        self.VWMax = None
-        self._vw_lock = threading.Lock()  # VWMin/VWMax are updated from several scenario threads
 
         self.blurred_dose = None
         self.half_shifted_dose = None  # Store the shifted+blurred dose for evaluation when using enhanced sampling
@@ -78,18 +64,13 @@ class ProbabilisticEvaluator:
         self.nominal_index = [i for i, s in enumerate(self.scenarios) if np.allclose(s.displacement, [0, 0, 0])][
             0] if any(np.allclose(s.displacement, [0, 0, 0]) for s in self.scenarios) else None
 
-        if self.computeVWMin:
-            self.VWMin = self.patientData.doseImage
-        if self.computeVWMax:
-            self.VWMax = np.zeros_like(self.patientData.doseImage)
-
         nThreads = kwargs.get('nThreads', -1)
         if nThreads < 1:
             self.nThreads = max(1, multiprocessing.cpu_count()-1)  # the thread pool needs at least one worker
         else:
             self.nThreads = nThreads
         logger.info(f"ProbabilisticEvaluator initialized with {len(self.scenarios)} scenarios, using {self.nThreads} threads.")
-        logger.debug(f"Patient ID: {self.patientData.patientID}, Number of clinical goals: {len(self.patientData.clinicalGoalsList)}, Sampler: {type(self.sampler).__name__}, Compute VWMin: {self.computeVWMin}, Compute VWMax: {self.computeVWMax}, Compute Cumulative Passing Rates: {self.computeCumulativePassingRates}")
+        logger.debug(f"Patient ID: {self.patientData.patientID}, Number of clinical goals: {len(self.patientData.clinicalGoalsList)}, Sampler: {type(self.sampler).__name__}, Compute Cumulative Passing Rates: {self.computeCumulativePassingRates}")
         logger.debug(f"Nominal scenario index: {self.nominal_index}, Blurred dose computed: {self.blurred_dose is not None}, Half-shifted dose computed: {self.half_shifted_dose is not None}")
         logger.debug(f"Max value blurred dose: {np.max(self.blurred_dose) if self.blurred_dose is not None else 'N/A'}, Max value half-shifted dose: {np.max(self.half_shifted_dose) if self.half_shifted_dose is not None else 'N/A'}")
         logger.debug(f"Min value blurred dose: {np.min(self.blurred_dose) if self.blurred_dose is not None else 'N/A'}, Min value half-shifted dose: {np.min(self.half_shifted_dose) if self.half_shifted_dose is not None else 'N/A'}")
@@ -185,7 +166,7 @@ class ProbabilisticEvaluator:
 
     def compute_and_evaluate_scenario(self,scenario_idx, scenario):
         """
-            Compute the dose image for a scenario, evaluate clinical goals, and update voxel-wise min/max if enabled.
+            Compute the dose image for a scenario, and evaluate the clinical goals.
 
         Parameters
         ----------
@@ -231,13 +212,6 @@ class ProbabilisticEvaluator:
         for goal in self.patientData.probabilisticGoalsList:
             logger.debug(f"computing goal {goal} for mask {goal.maskName} for scenario {scenario_idx+1}/{len(self.scenarios)} with displacement {scenario.displacement} and probability {scenario.probability}.")
             goal.compute(dvh_dict[goal.maskName], scenario_idx=scenario_idx)
-        if self.computeVWMin or self.computeVWMax:
-            # read-modify-write on shared arrays: serialise across scenario threads
-            with self._vw_lock:
-                if self.computeVWMin:
-                    self.VWMin = np.minimum(self.VWMin, scenario.doseImage)
-                if self.computeVWMax:
-                    self.VWMax = np.maximum(self.VWMax, scenario.doseImage)
         scenario.delete_doseImage()
         failed = [f"{goal.maskName} {goal} ({goal.valueList[scenario_idx]:.4f})" for goal in self.patientData.probabilisticGoalsList if not goal.successList[scenario_idx]]
         logger.debug(
@@ -689,259 +663,3 @@ class ProbabilisticEvaluator:
 
         with open(filepath, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=4)
-
-    @log_call(log_result=True)
-    def displayVminVmax(self,z_idx=None):
-        """
-        Display voxel-wise minimum and maximum dose images.
-
-        Parameters
-        ----------
-        z_idx : int, optional
-            The index of the z-slice to display. If None, the middle slice will be displayed. Default is None.
-
-        Returns
-        -------
-        None
-        """
-        if z_idx is None:
-            z_max = self.patientData.doseImage.shape[2]
-            z_idx = z_max // 2
-
-        import matplotlib.pyplot as plt
-
-        if self.computeVWMin and self.computeVWMax:
-            plt.imshow(self.patientData.ctImage[:,:,z_idx], cmap='gray')
-            plt.contour(self.patientData.maskDict['CTVp_High'][:,:,z_idx], levels=[0.5], colors='red', linewidths=0.5)
-            plt.imshow(self.VWMin[:,:,z_idx], cmap='jet',alpha=0.5)
-            plt.colorbar(label='Dose')
-            plt.title('VWMin Dose Distribution (Slice {0})'.format(z_idx))
-            plt.show()
-
-            plt.imshow(self.patientData.ctImage[:,:,z_idx], cmap='gray')
-            plt.contour(self.patientData.maskDict['CTVp_High'][:,:,z_idx], levels=[0.5], colors='red', linewidths=0.5)
-            plt.imshow(self.VWMax[:,:,z_idx], cmap='jet',alpha=0.5)
-            plt.colorbar(label='Dose')
-            plt.title('VWMax Dose Distribution (Slice {0})'.format(z_idx))
-            plt.show()
-
-            #diff between VWMax and VWMin
-            plt.imshow(self.patientData.ctImage[:,:,z_idx], cmap='gray')
-            plt.contour(self.patientData.maskDict['CTVp_High'][:,:,z_idx], levels=[0.5], colors='red', linewidths=0.5)
-            plt.imshow(self.VWMax[:,:,z_idx]-self.VWMin[:,:,z_idx], cmap='jet',alpha=0.5)
-            plt.colorbar(label='Dose Difference')
-            plt.title('VWMax - VWMin Dose Distribution (Slice {0})'.format(z_idx))
-            plt.show()
-    
-    @log_call(log_result=True)
-    def displayblurandnominal(self, nominal_dose, blurred_dose, z_idx=None):
-        """
-        Display the nominal and blurred dose images with CT background,
-        requested contours, four synchronized dose profiles, and a z-axis slider.
-
-        Parameters
-        ----------
-        nominal_dose : np.ndarray
-            A 3D array representing the nominal dose map.
-        blurred_dose : np.ndarray
-            A 3D array representing the blurred dose map.
-        z_idx : int, optional
-            The index of the z-slice to display. If None, the middle slice is displayed.
-
-        Returns
-        -------
-        None
-        """
-        if blurred_dose is None:
-            raise ValueError("blurred_dose cannot be None")
-
-        if nominal_dose.shape != blurred_dose.shape:
-            raise ValueError("nominal_dose and blurred_dose must have the same shape")
-
-        z_max = nominal_dose.shape[2]
-        if z_idx is None:
-            z_idx = z_max // 2
-        z_idx = int(np.clip(z_idx, 0, z_max - 1))
-
-        import matplotlib.pyplot as plt
-        import matplotlib.colors as colors
-        from matplotlib.widgets import Slider
-        from matplotlib.lines import Line2D
-
-        dose_vmin = float(min(np.min(nominal_dose), np.min(blurred_dose)))
-        dose_vmax = float(max(np.max(nominal_dose), np.max(blurred_dose)))
-        dose_norm = colors.PowerNorm(gamma=4.0, vmin=dose_vmin, vmax=dose_vmax)
-        profile_ymin = float(np.min([np.min(nominal_dose), np.min(blurred_dose)]))
-        profile_ymax = float(np.max([np.max(nominal_dose), np.max(blurred_dose)]))
-
-        display_xmin = 150
-        display_xmax = 400
-        display_ymin = 150
-        display_ymax = 400
-
-        fig, axes = plt.subplots(3, 2, figsize=(16, 14))
-        plt.subplots_adjust(bottom=0.12, hspace=0.4, wspace=0.25)
-
-        image_axes = [axes[0, 0], axes[0, 1]]
-        profile_axes = [axes[1, 0], axes[1, 1], axes[2, 0], axes[2, 1]]
-
-        contour_names = ["PTV", "PTV_3mm", "GTV", "Macula"]
-        contour_colors = {
-            "PTV": "orange",
-            "PTV_3mm": "magenta",
-            "GTV": "cyan",
-            "Macula": "lime",
-        }
-
-        contour_aliases = {
-            "PTV": ["PTV"],
-            "PTV_3mm": ["PTV_3mm"],
-            "GTV": ["GTV"],
-            "Macula": ["Macula", "Macula_R"],
-        }
-
-        available_contours = []
-        for display_name in contour_names:
-            aliases = [alias.lower() for alias in contour_aliases.get(display_name, [display_name])]
-            matching_keys = [
-                key for key in self.patientData.maskDict.keys()
-                if key.lower() in aliases
-            ]
-
-            if display_name == "Macula" and not matching_keys:
-                matching_keys = [
-                    key for key in self.patientData.maskDict.keys()
-                    if "macula" in key.lower()
-                ]
-
-            for mask_name in matching_keys:
-                available_contours.append((display_name, mask_name))
-
-        legend_handles = [
-            Line2D([0], [0], color=contour_colors[display_name], lw=2, label=display_name)
-            for display_name, _ in available_contours
-        ]
-
-        colorbar_nominal = None
-        colorbar_blurred = None
-
-        x_profile_fixed_y = [
-            int(np.clip(228, 0, nominal_dose.shape[1] - 1)),
-            int(np.clip(236, 0, nominal_dose.shape[1] - 1)),
-        ]
-        y_profile_fixed_x = [
-            int(np.clip(223, 0, nominal_dose.shape[0] - 1)),
-            int(np.clip(236, 0, nominal_dose.shape[0] - 1)),
-        ]
-
-        def redraw_slice(slice_idx):
-            nonlocal colorbar_nominal, colorbar_blurred
-
-            if colorbar_nominal is not None:
-                colorbar_nominal.remove()
-                colorbar_nominal = None
-            if colorbar_blurred is not None:
-                colorbar_blurred.remove()
-                colorbar_blurred = None
-
-            for axis in axes.flat:
-                axis.clear()
-
-            ct_slice = self.patientData.ctImage[:, :, slice_idx]
-
-            nominal_image = image_axes[0].imshow(ct_slice, cmap='gray', zorder=0)
-            nominal_dose_image = image_axes[0].imshow(nominal_dose[:, :, slice_idx], cmap='jet', norm=dose_norm, alpha=0.5, zorder=1)
-            image_axes[0].set_title('Nominal Dose Distribution (Slice {0})'.format(slice_idx))
-            image_axes[0].set_xlabel('x')
-            image_axes[0].set_ylabel('y')
-            image_axes[0].set_xlim(display_xmin, display_xmax)
-            image_axes[0].set_ylim(display_ymax, display_ymin)
-            for fixed_y in x_profile_fixed_y:
-                image_axes[0].axhline(fixed_y, color='white', linestyle='--', linewidth=1.0, alpha=0.9)
-            for fixed_x in y_profile_fixed_x:
-                image_axes[0].axvline(fixed_x, color='white', linestyle=':', linewidth=1.0, alpha=0.9)
-
-            blurred_image = image_axes[1].imshow(ct_slice, cmap='gray', zorder=0)
-            blurred_dose_image = image_axes[1].imshow(blurred_dose[:, :, slice_idx], cmap='jet', norm=dose_norm, alpha=0.5, zorder=1)
-            image_axes[1].set_title('Blurred Dose Distribution (Slice {0})'.format(slice_idx))
-            image_axes[1].set_xlabel('x')
-            image_axes[1].set_ylabel('y')
-            image_axes[1].set_xlim(display_xmin, display_xmax)
-            image_axes[1].set_ylim(display_ymax, display_ymin)
-            for fixed_y in x_profile_fixed_y:
-                image_axes[1].axhline(fixed_y, color='white', linestyle='--', linewidth=1.0, alpha=0.9)
-            for fixed_x in y_profile_fixed_x:
-                image_axes[1].axvline(fixed_x, color='white', linestyle=':', linewidth=1.0, alpha=0.9)
-
-            for axis in image_axes:
-                for display_name, mask_name in available_contours:
-                    axis.contour(
-                        self.patientData.maskDict[mask_name][:, :, slice_idx],
-                        levels=[0.5],
-                        colors=contour_colors[display_name],
-                        linewidths=1.0,
-                        zorder=2,
-                    )
-
-                if available_contours:
-                    axis.legend(handles=legend_handles, loc='upper right')
-
-            colorbar_nominal = fig.colorbar(nominal_dose_image, ax=image_axes[0], label='Dose')
-            colorbar_blurred = fig.colorbar(blurred_dose_image, ax=image_axes[1], label='Dose')
-
-            profile_specs = [
-                (profile_axes[0], "x", x_profile_fixed_y[0], f"Dose profile: y={x_profile_fixed_y[0]}, z={slice_idx}"),
-                (profile_axes[1], "x", x_profile_fixed_y[1], f"Dose profile: y={x_profile_fixed_y[1]}, z={slice_idx}"),
-                (profile_axes[2], "y", y_profile_fixed_x[0], f"Dose profile: x={y_profile_fixed_x[0]}, z={slice_idx}"),
-                (profile_axes[3], "y", y_profile_fixed_x[1], f"Dose profile: x={y_profile_fixed_x[1]}, z={slice_idx}"),
-            ]
-
-            for axis, direction, fixed_index, title in profile_specs:
-                if direction == "x":
-                    x_values = np.arange(nominal_dose.shape[0])
-                    nominal_curve = nominal_dose[:, fixed_index, slice_idx]
-                    blurred_curve = blurred_dose[:, fixed_index, slice_idx]
-                    axis.set_xlabel("x")
-                else:
-                    x_values = np.arange(nominal_dose.shape[1])
-                    nominal_curve = nominal_dose[fixed_index, :, slice_idx]
-                    blurred_curve = blurred_dose[fixed_index, :, slice_idx]
-                    axis.set_xlabel("y")
-
-                axis.plot(x_values, nominal_curve, color="tab:blue", label="Nominal")
-                axis.plot(x_values, blurred_curve, color="tab:red", linestyle="--", label="Blurred")
-                if direction == "x":
-                    for fixed_ref in x_profile_fixed_y:
-                        axis.axvline(fixed_ref, color='0.5', linestyle=':', linewidth=0.9, alpha=0.7)
-                else:
-                    for fixed_ref in y_profile_fixed_x:
-                        axis.axvline(fixed_ref, color='0.5', linestyle=':', linewidth=0.9, alpha=0.7)
-                axis.set_title(title)
-                axis.set_ylabel("Dose")
-                axis.grid(True, alpha=0.2)
-                axis.legend(loc='best')
-                axis.set_xlim(display_xmin, display_xmax)
-                axis.set_ylim(profile_ymin, profile_ymax)
-
-        redraw_slice(z_idx)
-
-        slider_ax = fig.add_axes((0.15, 0.07, 0.7, 0.04))
-        z_slider = Slider(
-            ax=slider_ax,
-            label='Z Slice',
-            valmin=0,
-            valmax=z_max - 1,
-            valinit=z_idx,
-            valstep=1,
-        )
-
-        def update(_):
-            current_z = int(z_slider.val)
-            redraw_slice(current_z)
-            fig.canvas.draw_idle()
-
-        z_slider.on_changed(update)
-        plt.show()
-
-
-    
