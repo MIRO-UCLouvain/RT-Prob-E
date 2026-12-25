@@ -52,6 +52,10 @@ class ProbabilisticEvaluator:
     def __init__(self, PatientData:PatientData, sampler:AbstractsamplingMethod,**kwargs):
         self.patientData = PatientData
         self.sampler = sampler
+        # doses are assumed to be in Gy and never above 100 Gy (the DVH bins stop at 101 Gy)
+        max_dose = np.max(self.patientData.doseImage)
+        if max_dose > 100:
+            raise ValueError(f"Maximum dose is {max_dose:.1f}, but doses must be in Gy and at most 100 Gy. Is the dose in cGy?")
         self.scenarios = ScenariosGenerator(sampling_method=self.sampler).scenarios_list
         self.computeVWMin = kwargs.get('computeVWMin', False)
         self.computeVWMax = kwargs.get('computeVWMax', False)

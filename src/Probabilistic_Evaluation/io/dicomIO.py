@@ -412,6 +412,13 @@ def readDicomDose(filePath) -> DoseImage:
     """
     ds = pydicom.dcmread(filePath)
 
+    # the evaluation assumes absolute dose in Gy; RELATIVE is the only other DICOM value
+    doseUnits = getattr(ds, 'DoseUnits', None)
+    if doseUnits is None:
+        logger.warning(f"RTDOSE {filePath} has no DoseUnits: the dose is assumed to be in Gy.")
+    elif str(doseUnits).strip().upper() != 'GY':
+        raise ValueError(f"RTDOSE {filePath} has DoseUnits '{doseUnits}', but the evaluation needs dose in Gy.")
+
     doseScaling = float(getattr(ds, 'DoseGridScaling', 1.0))
     # pixel_array shape is (frames, rows, cols) i.e. (z, y, x)
     stack = ds.pixel_array.astype(np.float32) * doseScaling
