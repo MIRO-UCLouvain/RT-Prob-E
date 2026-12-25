@@ -351,3 +351,16 @@ def test_shifted_dose_does_not_wrap_around(shift):
 
 def test_half_voxel_shift_keeps_the_edge_dose():
     assert np.allclose(shift_dose_for_enhanced_sampling(np.full((5, 5, 5), 60.0)), 60.0)
+
+
+# ----------------------------------------------------------------------------- M4
+@pytest.mark.parametrize("limit", [np.array([2.0, 2.0, 2.0]), np.array([0.0, 2.0, 6.0])])
+def test_probability_beyond_the_limit_is_counted_at_the_edge(limit):
+    model = Gaussian3DUncertaintyModel(marginSize=5, simulateRandom=False)  # sigma 2 mm
+    spacing = np.array([1.0, 1.0, 1.0])
+    sampler = VoronoiSampling(model, limit, spacing)
+    analytical = sampler.voronoiProbabilities
+    assert np.isclose(analytical.sum(), 1.0)
+    np.random.seed(0)
+    monte_carlo = sampler._computeVoronoiProbabilitiesMC(sampler.voronoiPoints, spacing, num_samples=1_000_000)
+    assert np.allclose(analytical, monte_carlo, atol=3e-3)

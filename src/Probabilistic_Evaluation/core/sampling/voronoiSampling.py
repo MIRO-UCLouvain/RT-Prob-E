@@ -162,6 +162,9 @@ class VoronoiSampling(AbstractsamplingMethod):
         """
         Compute Voronoi cell probabilities using analytical integration.
 
+        The outermost cells extend to infinity, so shifts beyond the maximum displacement are counted at the
+        edge, as in the Monte Carlo method. The probabilities of all cells together sum to 1.
+
         Parameters
         ----------
         vornoiPoints : np.ndarray
@@ -174,6 +177,7 @@ class VoronoiSampling(AbstractsamplingMethod):
         probabilities : np.ndarray
             The computed probabilities for each Voronoi cell.
         """
+        first, last = voronoiPoints.min(axis=0), voronoiPoints.max(axis=0)
         probabilities = []
         for point in voronoiPoints:
             x, y, z = point
@@ -182,6 +186,8 @@ class VoronoiSampling(AbstractsamplingMethod):
             z = z * spacing[2]
             a = [x - spacing[0] / 2, y - spacing[1] / 2, z - spacing[2] / 2]
             b = [x + spacing[0] / 2, y + spacing[1] / 2, z + spacing[2] / 2]
+            a = np.where(point == first, -np.inf, a)
+            b = np.where(point == last, np.inf, b)
             prob = self.UncertaintyModel.boundedIntegral(a, b)
             probabilities.append(prob)
         probabilities = np.array(probabilities)
