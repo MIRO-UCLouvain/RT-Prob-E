@@ -561,6 +561,34 @@ def _group_polygons_by_z(polygonMesh, z_tolerance: float = 1e-2) -> list:
             planes.append(([z], [xy]))
     return [(float(np.mean(zs)), polys) for zs, polys in planes]
 
+def _split_planes_at_gaps(plane_z, max_ratio: float = 1.5) -> list:
+    """
+    Split the contour planes of an ROI into separate parts.
+
+    A distance between two consecutive planes of more than ``max_ratio`` times the usual (median) distance of the
+    original contour is a gap: the ROI is not filled in there.
+
+    Parameters
+    ----------
+    plane_z : np.ndarray
+        Sorted coordinates in mm of the contour planes, as drawn (before any resampling).
+    max_ratio : float (default=1.5)
+        Largest distance, relative to the usual distance, that still belongs to one part.
+
+    Returns
+    -------
+    list of (np.ndarray, float, float)
+        Per part its plane coordinates and the extent in mm below its first and above its last plane, which is half the
+        distance to the neighbouring plane of that part (half the usual distance for a part of one plane).
+    """
+    distances = np.diff(plane_z)
+    usual = float(np.percentile(distances, 50, method="lower"))
+    parts = []
+    for part in np.split(plane_z, np.flatnonzero(distances > max_ratio * usual) + 1):
+        inner = np.diff(part) if len(part) > 1 else np.array([usual])
+        parts.append((part, 0.5 * float(inner[0]), 0.5 * float(inner[-1])))
+    return parts
+
 def _plane_weights(voxel_z, voxel_size, plane_z, cap_below, cap_above) -> np.ndarray:
     """
     Weight of every contour plane in the average of the ROI cross-section over the z extent of each voxel.
@@ -609,8 +637,9 @@ def get_partial_volume_mask(
     """
     Convert the ROI contour to a partial-volume mask image.
 
-    Every contour plane is rasterized in-plane with supersampling. Along z, the cross-section is interpolated linearly
-    between consecutive planes and kept unchanged over half the distance to the neighbouring plane beyond the first and
+    Every contour plane is rasterized in-plane with supersampling. An ROI with separate parts along z is split where the
+    distance between two planes is more than 1.5 times the usual distance of the contour; every part is handled on its
+    own and the gap stays empty. Along z, the cross-section is interpolated linearly between consecutive planes and kept unchanged over half the distance to the neighbouring plane beyond the first and
     last planes, and every voxel receives the average over its z extent. The mask therefore holds the volume
     sum(plane area * plane distance) at the position of the contours, whatever the voxel size.
 
@@ -670,11 +699,15 @@ def get_partial_volume_mask(
     xy = np.concatenate([polygon for _, polygons in planes for polygon in polygons])
 
     # every plane covers half the distance to its neighbours; a lone plane covers one voxel
-    cap_below = 0.5 * (plane_z[1] - plane_z[0]) if len(planes) > 1 else 0.5 * float(spacing[2])
-    cap_above = 0.5 * (plane_z[-1] - plane_z[-2]) if len(planes) > 1 else 0.5 * float(spacing[2])
+    if len(planes) > 1:
+        parts = _split_planes_at_gaps(plane_z)
+    else:
+        parts = [(plane_z, 0.5 * float(spacing[2]), 0.5 * float(spacing[2]))]
+    if len(parts) > 1:
+        logger.info(f"ROI {roi_name}: split into {len(parts)} separate parts along z: " + ", ".join(f"{part[0]:.2f} to {part[-1]:.2f} mm" for part, _, _ in parts))
 
-    contour_min = np.array([xy[:, 0].min(), xy[:, 1].min(), plane_z[0] - cap_below], dtype=float)
-    contour_max = np.array([xy[:, 0].max(), xy[:, 1].max(), plane_z[-1] + cap_above], dtype=float)
+    contour_min = np.array([xy[:, 0].min(), xy[:, 1].min(), plane_z[0] - parts[0][1]], dtype=float)
+    contour_max = np.array([xy[:, 0].max(), xy[:, 1].max(), plane_z[-1] + parts[-1][2]], dtype=float)
 
     box_start_idx = np.floor((contour_min - origin) / spacing - 0.5).astype(int)
     box_end_idx = np.ceil((contour_max - origin) / spacing + 0.5).astype(int)
@@ -710,7 +743,8 @@ def get_partial_volume_mask(
     )
 
     # every voxel holds the z-average of the cross-section over its extent: a weighted sum of the nearby rasterized planes
-    weights = _plane_weights(box_origin[2] + np.arange(gz) * spacing[2], float(spacing[2]), plane_z, cap_below, cap_above)
+    voxel_z = box_origin[2] + np.arange(gz) * spacing[2]
+    weights = np.hstack([_plane_weights(voxel_z, float(spacing[2]), part, below, above) for part, below, above in parts])
     plane_masks = {}
     for k in range(gz):
         for i in np.flatnonzero(weights[k] > 0):

@@ -392,3 +392,40 @@ def test_axes_with_another_limit_are_not_averaged():
     full, kept = VoronoiSampling(*arguments), VoronoiSampling(*arguments, probabilityMass=1.0)
     expected = {tuple(p): q for p, q in zip(full.voronoiPoints, full.voronoiProbabilities)}
     assert np.allclose(kept.voronoiProbabilities, [expected[tuple(p)] for p in kept.voronoiPoints])
+
+
+# ----------------------------------------------------------------------------- H7
+def _box_volumes(planes, spacing_z=1.0):
+    """Volume in mm^3 per mm along z of a 10 x 10 mm box, drawn on the given planes."""
+    square = [(5.0, 5.0), (15.0, 5.0), (15.0, 15.0), (5.0, 15.0)]
+    contour = ROIContour("box", [np.array([(x, y, z) for x, y in square]).ravel() for z in planes])
+    spacing = np.array([1.0, 1.0, spacing_z])
+    size = np.array([20, 20, round(60 / spacing_z)])
+    mask = get_partial_volume_mask(contour, spacing / 2, size, spacing, precision=16)
+    return mask.sum(axis=(0, 1)) * spacing_z
+
+
+@pytest.mark.parametrize("spacing_z", [0.5, 1.0, 3.0])
+@pytest.mark.parametrize("gap", [4.0, 6.0, 20.0])
+def test_gap_between_separate_parts_stays_empty(gap, spacing_z):
+    lower = np.arange(5.0, 16.0, 2.0)  # 6 planes, 2 mm apart: 4 to 16 mm
+    upper = lower + 10.0 + gap
+    volumes = _box_volumes([*lower, *upper], spacing_z)
+    assert np.isclose(volumes.sum(), 2 * 12 * 100, rtol=0.02)
+    low = np.arange(len(volumes)) * spacing_z
+    in_gap = (low >= 16.0) & (low + spacing_z <= upper[0] - 1.0)
+    assert np.all(volumes[in_gap] == 0)
+
+
+@pytest.mark.parametrize("planes", [
+    [5.0, 7.0, 9.0, 11.0, 13.0, 15.0],
+    [5.0, 7.02, 8.98, 11.0, 13.03, 15.0],  # rounding in the plane coordinates
+    [5.0, 7.0, 9.9, 12.0, 14.0],  # one distance of 1.45 times the usual one
+])
+def test_one_part_is_not_split(planes):
+    volumes = _box_volumes(planes)
+    assert np.all(volumes[5:14] > 98)
+
+
+def test_part_of_a_single_plane_covers_the_usual_distance():
+    assert np.isclose(_box_volumes([5.0, 7.0, 9.0, 11.0, 31.0]).sum(), (8 + 2) * 100, rtol=0.02)
