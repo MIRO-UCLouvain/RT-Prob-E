@@ -1,5 +1,5 @@
 from Probabilistic_Evaluation.data import Scenario
-from Probabilistic_Evaluation.core.sampling._abstractSamplingMethod import AbstractsamplingMethod
+from Probabilistic_Evaluation.scenarios import AbstractsamplingMethod
 from Probabilistic_Evaluation.logging_utils import logger
 
 
