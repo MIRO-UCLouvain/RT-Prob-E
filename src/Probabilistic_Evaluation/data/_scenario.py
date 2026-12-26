@@ -1,5 +1,8 @@
+"""Old scenario class, kept so that existing scripts keep working. New scripts use scenarios/table.py."""
+
 import numpy as np
-from Probabilistic_Evaluation.utils import *
+
+from Probabilistic_Evaluation.dose.photon import shift_dose_image
 
 
 class Scenario(object):
@@ -55,4 +58,3 @@ class Scenario(object):
         if self._doseImage is not None:
             del self._doseImage
             self._doseImage = None
-

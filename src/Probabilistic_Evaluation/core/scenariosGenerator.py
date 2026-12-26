@@ -1,3 +1,5 @@
+"""Old way to list the scenarios, kept so that existing scripts keep working. New scripts use scenarios/table.py."""
+
 from Probabilistic_Evaluation.data import Scenario
 from Probabilistic_Evaluation.scenarios import AbstractsamplingMethod
 from Probabilistic_Evaluation.logging_utils import logger

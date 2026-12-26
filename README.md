@@ -59,3 +59,50 @@ rt-view-results Results
 
 Calling any of these without the `ui` extra installed raises a clear error
 telling you to install it, rather than an import traceback.
+
+## Structure
+
+Every part only uses the parts below it. The four working parts do not use each other.
+
+| Layer | Part | What it holds |
+|---|---|---|
+| Outside world | `io/`, `ui/` | DICOM and goals file; goals editor and results viewer |
+| Loop | `evaluate.py` | check, prepare, run all scenarios, collect the values |
+| Working parts | `scenarios/` | scenario table, Voronoi grid, random draws |
+| | `dose/` | dose of a scenario: `PhotonShift` (blur and shift the planned dose) |
+| | `goals/` | dose-volume histogram and the seven goal types |
+| | `results/` | passing rates, table, JSON file, code version |
+| Descriptions | `case/` | dose, ROI masks, contours, resampling |
+| | `uncertainty/` | setup errors, from the PTV margin or manual input |
+
+`logging_utils.py` and `timing.py` can be used everywhere. Shifts are in mm and doses in Gy; voxels are only used
+inside the sampling grid, the resampling and the dose lookup.
+
+```python
+import numpy as np
+from Probabilistic_Evaluation.case import PatientData
+from Probabilistic_Evaluation.dose import PhotonShift
+from Probabilistic_Evaluation.evaluate import evaluate, make_scenarios
+from Probabilistic_Evaluation.goals import DXClinicalGoal
+from Probabilistic_Evaluation.scenarios import VoronoiSampling
+from Probabilistic_Evaluation.uncertainty import Gaussian3DUncertaintyModel
+
+# dose (Gy) and masks are 3D arrays (x, y, z) on the same grid
+patient = PatientData(dose, {"CTV": ctv}, np.array([1.0, 1.0, 1.0]), prescribedDose=50.4)
+patient.clinicalGoalsList = [DXClinicalGoal(47.9, "CTV", lower_is_better=False, probabilistic=True, volume=0.98)]
+
+uncertainty = Gaussian3DUncertaintyModel(marginSize=3, n=28, simulateRandom=True)
+sampler = VoronoiSampling(uncertainty, max_displacements=np.array([10.0, 10.0, 10.0]), probabilityMass=0.99)
+
+result = evaluate(patient, uncertainty, make_scenarios(patient, sampler), PhotonShift())
+print(result.table())
+result.save_json("result.json")
+```
+
+**To add an uncertainty**, describe it in `uncertainty/`, give it a column in the scenario table, and let a dose model
+handle it and name it in `supports`. A run stops when the dose model cannot handle one of the errors.
+
+**To add a dose engine**, write a class like `PhotonShift` with `supports`, `prepare` and `dose`.
+
+**Old import names** (`core/`, `data/` and `utils.py`) still work and point to the new parts. New code should not use
+them.
