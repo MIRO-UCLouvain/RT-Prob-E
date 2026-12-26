@@ -1,14 +1,11 @@
-import numpy as np
 import subprocess
 from importlib import metadata
 from pathlib import Path
 
-from scipy.ndimage import shift
-
 from Probabilistic_Evaluation.case.grid import resample_image, resample_mask, resampling_grid
 from Probabilistic_Evaluation.case.roi_mask import get_partial_volume_mask
+from Probabilistic_Evaluation.dose.photon import shift_dose_for_enhanced_sampling, shift_dose_image
 from Probabilistic_Evaluation.goals.dvh import linearInterpolator
-from Probabilistic_Evaluation.logging_utils import logger
 from Probabilistic_Evaluation.timing import Timer, timed
 
 def code_version() -> dict:
@@ -36,47 +33,3 @@ def code_version() -> dict:
     except (OSError, subprocess.SubprocessError):
         commit = None
     return {"Package": package, "Git": commit}
-
-def shift_dose_image(doseImage, shift):
-    """
-    Shift the dose image by the specified amount in each dimension.
-
-    Voxels that come from outside the dose grid take the dose of the nearest edge voxel.
-
-    Parameters
-    ----------
-    doseImage : np.ndarray
-        The dose image to be shifted.
-    shift : tuple
-        A tuple specifying the shift in each dimension (x,y,z).
-
-    Returns
-    ------- 
-    shifted_dose : np.ndarray
-        The shifted dose image.
-    """
-    logger.debug(f"Shifting dose image by {shift} voxels.")
-    
-    rounded_shift = (int(round(shift[0])), int(round(shift[1])), int(round(shift[2])))
-    if not np.allclose(shift, rounded_shift):
-        logger.debug(f"Non-integer shift {np.asarray(shift, dtype=float)} rounded to {rounded_shift} voxels: the dose is evaluated at the rounded displacement.")
-    shift = rounded_shift
-    if len(shift) != doseImage.ndim:
-        raise ValueError("Shift dimensions must match dose image dimensions.")
-    shift = [max(-(n - 1), min(n - 1, k)) for k, n in zip(shift, doseImage.shape)]  # beyond the grid only the edge dose is left
-    shifted_dose = np.roll(doseImage, shift=shift, axis=(0, 1, 2))
-    # np.roll brings dose back in on the opposite side: replace it with the dose of the nearest edge voxel
-    for axis, k in enumerate(shift):
-        if k == 0:
-            continue
-        wrapped, edge = [slice(None)] * 3, [slice(None)] * 3
-        wrapped[axis] = slice(0, k) if k > 0 else slice(k, None)
-        edge[axis] = slice(k, k + 1) if k > 0 else slice(k - 1, k)
-        shifted_dose[tuple(wrapped)] = shifted_dose[tuple(edge)]
-    return shifted_dose
-
-def shift_dose_for_enhanced_sampling(doseImage):
-        shift_vec = [0.5, 0.5, 0.5]  # Shift by half a voxel in each dimension
-        logger.debug(f"Shifting dose image for enhanced sampling by {shift_vec} voxels.")
-        half_shifted_dose = shift(doseImage, shift=shift_vec, order=1, mode='nearest' )  
-        return half_shifted_dose

@@ -23,6 +23,30 @@ class AbstractUncertaintyModel(ABC):
         self.sys_parameters: dict = {}
         self.rand_parameters: dict = {}
 
+    @property
+    def errors(self) -> set:
+        """
+        What the errors of this model change and how often they are drawn, as pairs such as ("position", "treatment").
+
+        A dose model compares them with what it can handle, so that an error is never ignored silently.
+        """
+        errors = {("position", "treatment")}
+        if self.rand_parameters is not None:
+            errors.add(("position", "fraction"))
+        return errors
+
+    def settings(self) -> dict:
+        """Settings of this model to store with the results. Lengths are in mm."""
+        manual_input = getattr(self, "manual_input", None)
+        return {
+            "Name": self.name,
+            "Margin": getattr(self, "marginSize", None) if manual_input is None else None,  # not used with manual input
+            "Manual Input": manual_input,
+            "Number Of Fractions": getattr(self, "n_fractions", None),
+            "Systematic (scenarios)": self.sys_parameters,
+            "Random (dose blurring)": self.rand_parameters,
+        }
+
     @abstractmethod
     def pdf(self, x):
         """
