@@ -34,7 +34,7 @@ class PatientData:
     getMask(structureName: str) -> np.ndarray
         Returns the mask array for the specified structure name.
     resample(newSpacing: np.ndarray)
-        Resamples the dose, the masks and the masks of the clinical goals to a new spacing.
+        Resamples the dose and the masks to a new spacing.
     """
 
     def __init__(self, doseImage: np.ndarray, maskDict: dict, spacing: np.ndarray, patientID= None,prescribedDose=None):
@@ -168,7 +168,7 @@ class PatientData:
 
     def resample(self, newSpacing: np.ndarray):
         """
-        Resample the dose, the masks and the masks of the clinical goals to a new spacing, on one common grid.
+        Resample the dose and the masks to a new spacing, on one common grid.
 
         Does nothing when the spacing is already equal (within 0.001 mm). The masks are resampled from voxels,
         which keeps their volume but not detail smaller than the old voxels: import the data at the new spacing
@@ -197,5 +197,6 @@ class PatientData:
             return resampled[id(mask)][1]
         self._maskDict = {name: new_mask(mask) for name, mask in self._maskDict.items()}
         for goal in {id(g): g for g in [*self._clinicalGoalsList, *self._probabilisticGoalsList]}.values():
-            goal.mask = new_mask(goal.mask)
+            if hasattr(goal, "mask"):  # goals made with the old import names also hold their mask
+                goal.mask = new_mask(goal.mask)
         self._spacing = newSpacing

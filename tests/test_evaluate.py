@@ -7,9 +7,9 @@ import pytest
 
 from Probabilistic_Evaluation.case import PatientData
 from Probabilistic_Evaluation.core.probabilisticEvaluator import ProbabilisticEvaluator
-from Probabilistic_Evaluation.data.clinicalGoals import DMeanClinicalGoal
 from Probabilistic_Evaluation.dose import DoseModel, PhotonShift
 from Probabilistic_Evaluation.evaluate import evaluate, make_scenarios
+from Probabilistic_Evaluation.goals import DMeanClinicalGoal
 from Probabilistic_Evaluation.scenarios import ScenarioTable, VoronoiSampling
 from Probabilistic_Evaluation.uncertainty import Gaussian3DUncertaintyModel
 
@@ -19,7 +19,7 @@ def _patient():
     mask[2:6, 2:6, 2:6] = 1
     dose = np.broadcast_to(np.arange(8.0)[:, None, None] * 10, (8, 8, 8)).copy()
     patient = PatientData(dose, {"ROI": mask}, np.array([2.0, 2.0, 2.0]))
-    patient.clinicalGoalsList = [DMeanClinicalGoal(30.0, mask, "ROI", True, probabilistic=True)]
+    patient.clinicalGoalsList = [DMeanClinicalGoal(30.0, "ROI", True, probabilistic=True)]
     return patient
 
 

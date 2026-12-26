@@ -1,5 +1,9 @@
 """Old name, kept so that existing scripts keep working. The code is in goals/dmin.py."""
 
-from Probabilistic_Evaluation.goals.dmin import DMinClinicalGoal
+from Probabilistic_Evaluation import goals
 
-__all__ = ["DMinClinicalGoal"]
+from ._clinicalGoal import AbstractClinicalGoal
+
+
+class DMinClinicalGoal(AbstractClinicalGoal, goals.DMinClinicalGoal):
+    __doc__ = goals.DMinClinicalGoal.__doc__

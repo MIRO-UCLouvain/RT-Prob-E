@@ -1,5 +1,9 @@
 """Old name, kept so that existing scripts keep working. The code is in goals/dmax.py."""
 
-from Probabilistic_Evaluation.goals.dmax import DMaxClinicalGoal
+from Probabilistic_Evaluation import goals
 
-__all__ = ["DMaxClinicalGoal"]
+from ._clinicalGoal import AbstractClinicalGoal
+
+
+class DMaxClinicalGoal(AbstractClinicalGoal, goals.DMaxClinicalGoal):
+    __doc__ = goals.DMaxClinicalGoal.__doc__

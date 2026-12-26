@@ -154,23 +154,23 @@ class clinicalgoalsreader():
         type = goal_dict["type"].upper()
 
         if type == "DMAX":         
-            goal = DMaxClinicalGoal(prescription=dose, mask=mask, maskName=maskName, priority=priority,lower_is_better=lower_is_better)
+            goal = DMaxClinicalGoal(prescription=dose, maskName=maskName, priority=priority,lower_is_better=lower_is_better)
         elif type == "DMIN":       
-            goal = DMinClinicalGoal(prescription=dose, mask=mask, maskName=maskName, priority=priority, lower_is_better=lower_is_better)
+            goal = DMinClinicalGoal(prescription=dose, maskName=maskName, priority=priority, lower_is_better=lower_is_better)
         elif type == "DMEAN":       
-            goal = DMeanClinicalGoal(prescription=dose, mask=mask, maskName=maskName, priority=priority, lower_is_better=lower_is_better)
+            goal = DMeanClinicalGoal(prescription=dose, maskName=maskName, priority=priority, lower_is_better=lower_is_better)
         elif type == "DXCC":         
             volume = goal_dict["absolute_volume"]
-            goal = DCCClinicalGoal(prescription=dose, mask=mask, maskName=maskName, priority=priority, lower_is_better=lower_is_better,  volume=volume)
+            goal = DCCClinicalGoal(prescription=dose, maskName=maskName, priority=priority, lower_is_better=lower_is_better,  volume=volume)
         elif type == "VXCC": 
             volume = goal_dict["absolute_volume"]
-            goal = VCCClinicalGoal(prescription=volume, mask=mask, maskName=maskName, priority=priority, lower_is_better=lower_is_better, dose=dose)
+            goal = VCCClinicalGoal(prescription=volume, maskName=maskName, priority=priority, lower_is_better=lower_is_better, dose=dose)
         elif type == "VX":
             volume = goal_dict["volume"]/100.0
-            goal = VXClinicalGoal(prescription=volume, mask=mask, maskName=maskName, priority=priority, lower_is_better=lower_is_better, dose=dose)
+            goal = VXClinicalGoal(prescription=volume, maskName=maskName, priority=priority, lower_is_better=lower_is_better, dose=dose)
         elif type == "DX":
             volume = goal_dict["volume"]/100.0
-            goal = DXClinicalGoal(prescription=dose, mask=mask, maskName=maskName, priority=priority, lower_is_better=lower_is_better, volume=volume)
+            goal = DXClinicalGoal(prescription=dose, maskName=maskName, priority=priority, lower_is_better=lower_is_better, volume=volume)
         else:
             raise ValueError(f"Unknown clinical goal type: {goal_dict['type']}")
         if probabilistic:

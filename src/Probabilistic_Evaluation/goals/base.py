@@ -2,8 +2,6 @@
 
 from abc import ABC, abstractmethod
 
-import numpy as np
-
 from Probabilistic_Evaluation.timing import timed
 
 
@@ -11,24 +9,20 @@ class AbstractClinicalGoal(ABC):
     """
     Abstract base class for clinical goals.
 
+    A goal only knows its own rule. The mask of its ROI is in the case and the values per scenario are in the results.
+
     Attributes
     ----------
     prescription : float
         The prescribed value for the clinical goal.
     lower_is_better : bool (default=True)
         Indicates if lower values are better for this goal.
-    mask : np.ndarray
-        The mask defining the region of interest for the clinical goal.
     maskName : str
-        The name of the mask defining the region of interest for the clinical goal.
+        The name of the ROI (region of interest) of the clinical goal.
     priority : int (default=0)
         Initial rank of the clinical goal, lowest first. It sets the starting order for the cumulative evaluation; the order can be changed in the results viewer.
     probabilistic : bool (default=False)
         Indicates if the goal is evaluated on every scenario to get a passing rate.
-    valueList : list
-        A list to store list of values computed for the clinical goal on each scenario.
-    successList : list
-        A list to store success status for each scenario.
 
     Methods
     -------
@@ -36,23 +30,19 @@ class AbstractClinicalGoal(ABC):
         Abstract method to compute the value of the clinical goal.
     compute_success(value) -> bool
         Method to compute if the clinical goal is achieved based on the value.
-    compute(dvh) -> None
+    compute(dvh) -> tuple[float, bool]
         Method to compute the clinical goal value and success status based on the provided DVH.
     """
 
-    def __init__(self, prescription: float, mask: np.ndarray, maskName: str, lower_is_better: bool = True, priority: int = 0, probabilistic: bool = False, **kwargs):
+    def __init__(self, prescription: float, maskName: str, lower_is_better: bool = True, priority: int = 0, probabilistic: bool = False, **kwargs):
         if prescription < 0:
             raise ValueError("Clinical goal prescription cannot be negative.")
         self._prescription: float = prescription
         self._lower_is_better: bool = lower_is_better
-        self._mask: np.ndarray = mask
         self._maskName: str = maskName
         self._probabilistic: bool = probabilistic
-     
         self._priority: int = priority
-        self.valueList: np.ndarray = np.array([])
-        self.successList: np.ndarray = np.array([])
-    
+
     @property
     def prescription(self) -> float:
         return self._prescription
@@ -68,14 +58,6 @@ class AbstractClinicalGoal(ABC):
     @lower_is_better.setter
     def lower_is_better(self, newLowerIsBetter: bool):
         self._lower_is_better = newLowerIsBetter
-
-    @property
-    def mask(self) -> np.ndarray:
-        return self._mask
-
-    @mask.setter
-    def mask(self, newMask: np.ndarray):
-        self._mask = newMask
 
     @property
     def maskName(self) -> str:
@@ -146,28 +128,21 @@ class AbstractClinicalGoal(ABC):
             return value <= self._prescription
         else:
             return value >= self._prescription
+
     @timed
-    def compute(self, dvh, scenario_idx: int | None = None) -> tuple[float, bool]:
+    def compute(self, dvh) -> tuple[float, bool]:
         """
-        Compute the clinical goal value and success status based on the provided DVH.
-        The computed value and success status can be stored in the respective lists if a scenario index is provided.
+        Compute the value of the clinical goal and whether it is achieved.
+
         Parameters
         ----------
         dvh : DVH
-            The Dose-Volume Histogram of the scenario.
-        scenario_idx : int, optional
-            The index of the scenario for which to store the computed value and success status. If None, the values will be appended to the lists.
+            The Dose-Volume Histogram of the ROI in one scenario.
 
         Returns
         -------
         tuple[float, bool]
-            A tuple containing the computed value of the clinical goal and a boolean indicating if the goal is achieved.
+            The value, and True if the goal is achieved.
         """
         value = self.compute_value(dvh)
-        success = self.compute_success(value)
-
-        if scenario_idx is not None:
-            self.valueList[scenario_idx] = value
-            self.successList[scenario_idx] = success
-
-        return value, success
+        return value, self.compute_success(value)

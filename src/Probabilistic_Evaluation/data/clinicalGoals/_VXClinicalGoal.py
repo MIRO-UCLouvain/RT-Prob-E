@@ -1,5 +1,9 @@
 """Old name, kept so that existing scripts keep working. The code is in goals/vx.py."""
 
-from Probabilistic_Evaluation.goals.vx import VXClinicalGoal
+from Probabilistic_Evaluation import goals
 
-__all__ = ["VXClinicalGoal"]
+from ._clinicalGoal import AbstractClinicalGoal
+
+
+class VXClinicalGoal(AbstractClinicalGoal, goals.VXClinicalGoal):
+    __doc__ = goals.VXClinicalGoal.__doc__

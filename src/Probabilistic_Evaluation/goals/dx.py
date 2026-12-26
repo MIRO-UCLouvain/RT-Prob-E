@@ -1,7 +1,5 @@
 """Goal for the dose to a part of the volume in percent, for example D98% >= 57 Gy."""
 
-import numpy as np
-
 from .base import AbstractClinicalGoal
 
 
@@ -15,22 +13,16 @@ class DXClinicalGoal(AbstractClinicalGoal):
         The prescribed dose value for the clinical goal.
     lower_is_better : bool (default=True)
         Indicates if lower values are better for this goal.
-    mask : np.ndarray
-        The mask defining the region of interest for the clinical goal.
     maskName : str
-        The name of the mask defining the region of interest for the clinical goal.
+        The name of the ROI (region of interest) of the clinical goal.
     priority : int
         Initial rank of the clinical goal, lowest first. It sets the starting order for the cumulative evaluation; the order can be changed in the results viewer.
-    valueList : list
-        A list to store list of values computed for the clinical goal on each scenario.
-    successList : list
-        A list to store success status for each scenario.
     volume : float
         The volume (in %, e.g. 0.5 for 50%) associated with the clinical goal.
     """
 
-    def __init__(self, prescription: float, mask: np.ndarray, maskName: str, lower_is_better: bool = True, priority: int = 0, probabilistic: bool = False, **kwargs):
-        super().__init__(prescription, mask, maskName, lower_is_better, priority, probabilistic)
+    def __init__(self, prescription: float, maskName: str, lower_is_better: bool = True, priority: int = 0, probabilistic: bool = False, **kwargs):
+        super().__init__(prescription, maskName, lower_is_better, priority, probabilistic)
         self._volume = kwargs.get('volume', None)  # Volume in cc
         if self._volume is None:
             raise ValueError("Volume must be provided for DX ClinicalGoal.")

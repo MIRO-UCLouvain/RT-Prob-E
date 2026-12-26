@@ -64,10 +64,11 @@ class ProbabilisticEvaluator:
     def evaluate(self) -> pd.DataFrame:
         """Evaluate all scenarios and return the table with nominal values and passing rates."""
         self.result = evaluate(self.patientData, self.sampler.UncertaintyModel, self.scenario_table, self.dose_model, self.nThreads)
+        n = len(self.scenarios)
         for goal, k in zip(self.patientData.clinicalGoalsList, self.result.columns):
-            n = len(self.scenarios)
-            goal.valueList = self.result.values[k] if k is not None else np.full(n, np.nan)
-            goal.successList = self.result.successes[k] if k is not None else np.zeros(n, dtype=bool)
+            if hasattr(goal, "valueList"):  # goals made with the old import names also hold their values
+                goal.valueList = self.result.values[k] if k is not None else np.full(n, np.nan)
+                goal.successList = self.result.successes[k] if k is not None else np.zeros(n, dtype=bool)
         return self.result.table(self.computeCumulativePassingRates)
 
     def computeNominalValues(self):

@@ -1,7 +1,5 @@
 """Goal for the part of the volume in percent that gets a dose, for example V57Gy >= 95%."""
 
-import numpy as np
-
 from .base import AbstractClinicalGoal
 
 
@@ -15,24 +13,18 @@ class VXClinicalGoal(AbstractClinicalGoal):
         The prescribed volume percentage (in %, e.g. 0.5 for 50%) for the clinical goal.
     lower_is_better : bool (default=True)
         Indicates if lower values are better for this goal.
-    mask : np.ndarray
-        The mask defining the region of interest for the clinical goal.
     maskName : str
-        The name of the mask defining the region of interest for the clinical goal.
+        The name of the ROI (region of interest) of the clinical goal.
     priority : int
         Initial rank of the clinical goal, lowest first. It sets the starting order for the cumulative evaluation; the order can be changed in the results viewer.
-    valueList : list
-        A list to store list of values computed for the clinical goal on each scenario.
-    successList : list
-        A list to store success status for each scenario.
     dose : float
         The dose (in Gy) associated with the clinical goal.
     """
 
-    def __init__(self, prescription: float, mask: np.ndarray, maskName: str, lower_is_better: bool = True, priority: int = 0, probabilistic: bool = False, **kwargs):
+    def __init__(self, prescription: float, maskName: str, lower_is_better: bool = True, priority: int = 0, probabilistic: bool = False, **kwargs):
         if prescription > 1:
             raise ValueError("Prescription must be given in percentage (0-1).")
-        super().__init__(prescription, mask, maskName, lower_is_better, priority, probabilistic)
+        super().__init__(prescription, maskName, lower_is_better, priority, probabilistic)
         self._dose = kwargs.get('dose', None)  # Dose in Gy
         if self._dose is None:
             raise ValueError("Dose must be provided for VX ClinicalGoal.")

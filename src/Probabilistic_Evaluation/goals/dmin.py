@@ -1,7 +1,5 @@
 """Goal for the minimum dose."""
 
-import numpy as np
-
 from .base import AbstractClinicalGoal
 
 
@@ -15,20 +13,14 @@ class DMinClinicalGoal(AbstractClinicalGoal):
         The prescribed minimum dose value for the clinical goal.
     lower_is_better : bool (default=False)
         Indicates if lower values are better for this goal.
-    mask : np.ndarray
-        The mask defining the region of interest for the clinical goal.
     maskName : str
-        The name of the mask defining the region of interest for the clinical goal.
+        The name of the ROI (region of interest) of the clinical goal.
     priority : int
         Initial rank of the clinical goal, lowest first. It sets the starting order for the cumulative evaluation; the order can be changed in the results viewer.
-    valueList : list
-        A list to store list of values computed for the clinical goal on each scenario.
-    successList : list
-        A list to store success status for each scenario.
     """
 
-    def __init__(self, prescription: float, mask: np.ndarray, maskName: str, lower_is_better: bool = False, priority: int = 0, probabilistic: bool = False, **kwargs):
-        super().__init__(prescription, mask, maskName, lower_is_better, priority, probabilistic)
+    def __init__(self, prescription: float, maskName: str, lower_is_better: bool = False, priority: int = 0, probabilistic: bool = False, **kwargs):
+        super().__init__(prescription, maskName, lower_is_better, priority, probabilistic)
 
     def __str__(self):
         if self.lower_is_better:
