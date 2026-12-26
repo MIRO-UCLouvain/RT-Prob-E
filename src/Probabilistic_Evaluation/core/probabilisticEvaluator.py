@@ -1,539 +1,91 @@
-from Probabilistic_Evaluation.core.sampling._abstractSamplingMethod import AbstractsamplingMethod
-from Probabilistic_Evaluation.core.scenariosGenerator import ScenariosGenerator
-from Probabilistic_Evaluation.data import PatientData
-from Probabilistic_Evaluation.data import DVH
-from Probabilistic_Evaluation.utils import timed, Timer, shift_dose_for_enhanced_sampling, code_version
-from Probabilistic_Evaluation.logging_utils import logger, log_call, GroupedMemoryHandler
+"""Old name, kept so that existing scripts keep working. The code is in evaluate.py, dose/photon.py and results/."""
 
-import os
-import logging
-import threading
-import time
-import multiprocessing
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 import numpy as np
 import pandas as pd
-import scipy as sp
+
+from Probabilistic_Evaluation.core.scenariosGenerator import ScenariosGenerator
+from Probabilistic_Evaluation.dose import PhotonShift
+from Probabilistic_Evaluation.evaluate import default_threads, evaluate, make_scenarios, run_settings
+from Probabilistic_Evaluation.logging_utils import logger
+from Probabilistic_Evaluation.results import save_json
+
 
 class ProbabilisticEvaluator:
-
     """
-    A class to evaluate clinical goals across probabilistic scenarios.
+    Evaluate the clinical goals of a photon plan with the new parts, through the old interface.
 
-    Attributes
+    Parameters
     ----------
     PatientData : PatientData
         Patient data object containing dose, masks, and clinical goals.
     sampler : AbstractsamplingMethod
         Sampling method used to generate scenarios.
-    computeCumulativePassingRates : bool, optional
-        Whether to compute cumulative passing rates.
+    computeCumulativePassingRate : bool, optional
+        Whether the table holds the cumulative passing rates. Default True.
+    nThreads : int, optional
+        The number of threads. By default one less than the number of processors.
+
+    Attributes
+    ----------
     scenarios : list
-        A list of generated scenarios for evaluation.
+        The scenarios, with their displacement in voxels.
     prob_list : np.ndarray
-        An array of probabilities corresponding to each scenario.
+        The probability of each scenario.
     nominal_index : int or None
-        The index of the nominal scenario (displacement close to [0,0,0]),
-        or None if no nominal scenario is found.
-    blurred_dose : np.ndarray or None
-        The blurred dose image used for evaluation when simulating fractionation, or None if not computed.
-    nThreads : int
-        The number of threads to use for parallel evaluation, determined based on the number of CPU cores if not specified.
+        The index of the scenario without displacement, or None if there is none.
+    result : EvaluationResult or None
+        The outcome, after evaluate() has run.
     """
 
-    def __init__(self, PatientData:PatientData, sampler:AbstractsamplingMethod,**kwargs):
+    def __init__(self, PatientData, sampler, **kwargs):
         self.patientData = PatientData
         self.sampler = sampler
-        # shifts are stored in sampler grid steps but applied as dose voxels, so both need the same spacing:
-        # a spacing given to the sampler sets the grid of the dose and the masks, otherwise the sampler follows the dose
-        if self.sampler.requestedSpacing is not None:
-            self.patientData.resample(self.sampler.requestedSpacing)
-        self.sampler.set_spacing(self.patientData.spacing)
-        # doses are assumed to be in Gy and never above 100 Gy (the DVH bins stop at 101 Gy)
-        max_dose = np.max(self.patientData.doseImage)
-        if max_dose > 100:
-            raise ValueError(f"Maximum dose is {max_dose:.1f}, but doses must be in Gy and at most 100 Gy. Is the dose in cGy?")
-        self.scenarios = ScenariosGenerator(sampling_method=self.sampler).scenarios_list
-        self.computeCumulativePassingRates = kwargs.get('computeCumulativePassingRate', True)
-
-        self.prob_list = np.array([s.probability for s in self.scenarios])
-
-        self.blurred_dose = None
-        self.half_shifted_dose = None  # Store the shifted+blurred dose for evaluation when using enhanced sampling
-
-        self.nominal_index = [i for i, s in enumerate(self.scenarios) if np.allclose(s.displacement, [0, 0, 0])][
-            0] if any(np.allclose(s.displacement, [0, 0, 0]) for s in self.scenarios) else None
-
-        nThreads = kwargs.get('nThreads', -1)
-        if nThreads < 1:
-            self.nThreads = max(1, multiprocessing.cpu_count()-1)  # the thread pool needs at least one worker
-        else:
-            self.nThreads = nThreads
+        self.dose_model = PhotonShift()
+        self.scenario_table = make_scenarios(PatientData, sampler)
+        self.scenarios = ScenariosGenerator(sampling_method=sampler).scenarios_list
+        self.prob_list = self.scenario_table.probabilities
+        self.nominal_index = self.scenario_table.nominal_index
+        self.computeCumulativePassingRates = kwargs.get("computeCumulativePassingRate", True)
+        nThreads = kwargs.get("nThreads", -1)
+        self.nThreads = nThreads if nThreads > 0 else default_threads()
+        self.result = None
         logger.info(f"ProbabilisticEvaluator initialized with {len(self.scenarios)} scenarios, using {self.nThreads} threads.")
-        logger.debug(f"Patient ID: {self.patientData.patientID}, Number of clinical goals: {len(self.patientData.clinicalGoalsList)}, Sampler: {type(self.sampler).__name__}, Compute Cumulative Passing Rates: {self.computeCumulativePassingRates}")
-        logger.debug(f"Nominal scenario index: {self.nominal_index}, Blurred dose computed: {self.blurred_dose is not None}, Half-shifted dose computed: {self.half_shifted_dose is not None}")
-        logger.debug(f"Max value blurred dose: {np.max(self.blurred_dose) if self.blurred_dose is not None else 'N/A'}, Max value half-shifted dose: {np.max(self.half_shifted_dose) if self.half_shifted_dose is not None else 'N/A'}")
-        logger.debug(f"Min value blurred dose: {np.min(self.blurred_dose) if self.blurred_dose is not None else 'N/A'}, Min value half-shifted dose: {np.min(self.half_shifted_dose) if self.half_shifted_dose is not None else 'N/A'}")
-        logger.debug(f"Nominal index: {self.nominal_index}")
+
+    @property
+    def blurred_dose(self) -> np.ndarray | None:
+        """The dose blurred by the random errors, or None."""
+        return self.dose_model.blurred_dose
+
+    @property
+    def half_shifted_dose(self) -> np.ndarray | None:
+        """The dose moved by half a voxel for the enhanced grid, or None."""
+        return self.dose_model.half_shifted_dose
 
     def evaluate(self) -> pd.DataFrame:
-        """
-        Evaluate scenarios and compute clinical goal values and passing rates.
-        Goals for the dose to a larger volume than the structure has are ignored, with an error message.
+        """Evaluate all scenarios and return the table with nominal values and passing rates."""
+        self.result = evaluate(self.patientData, self.sampler.UncertaintyModel, self.scenario_table, self.dose_model, self.nThreads)
+        for goal, k in zip(self.patientData.clinicalGoalsList, self.result.columns):
+            n = len(self.scenarios)
+            goal.valueList = self.result.values[k] if k is not None else np.full(n, np.nan)
+            goal.successList = self.result.successes[k] if k is not None else np.zeros(n, dtype=bool)
+        return self.result.table(self.computeCumulativePassingRates)
 
-        Returns
-        -------
-        pd.DataFrame
-            A DataFrame containing clinical goals, nominal values, passing rates, and cumulative passing rates if computed
-        """
-        self.patientData.ignoreUnreachableGoals()
-
-        if self.sampler.UncertaintyModel.rand_parameters is not None:
-            self.blurred_dose = self.blur_dose(self.patientData.doseImage)
-            logger.debug(f"Blurred dose computed for patient {self.patientData.patientID}")
-            if self.sampler.enhanced:
-                self.half_shifted_dose = shift_dose_for_enhanced_sampling(self.blurred_dose)
-                logger.debug(f"Half-shifted blurred dose computed for enhanced sampling for patient {self.patientData.patientID}")
-        else:
-            if self.sampler.enhanced:
-                self.half_shifted_dose = shift_dose_for_enhanced_sampling(self.patientData.doseImage)
-                logger.debug(f"Half-shifted dose computed for enhanced sampling for patient {self.patientData.patientID}")
-            logger.debug("No random setup error parameters in the uncertainty model: scenarios are evaluated on the unblurred dose.")
-
-        n_scenarios = len(self.scenarios)
-        for goal in self.patientData.clinicalGoalsList:
-            # NaN / False until a scenario has actually been evaluated (never uninitialised memory)
-            goal.valueList = np.full(n_scenarios, np.nan)
-            goal.successList = np.zeros(n_scenarios, dtype=bool)
-
-        roi_names = list(dict.fromkeys(goal.maskName for goal in self.patientData.probabilisticGoalsList))
-        logger.debug(f"Evaluating {len(self.patientData.probabilisticGoalsList)} probabilistic goals on {len(roi_names)} ROIs {roi_names} over {n_scenarios} scenarios with {self.nThreads} threads.")
-        start = time.perf_counter()
-
-        file_handler = next((h for h in logger.handlers if isinstance(h, logging.FileHandler)), None)
-
-        if file_handler is None:
-            # no file handler attached -> nothing to group, just run
-            self._execute_scenario_threads()
-        else:
-            grouped_handler = GroupedMemoryHandler(target_handler=file_handler)
-            logger.removeHandler(file_handler)
-            logger.addHandler(grouped_handler)
-
-            try:
-                self._execute_scenario_threads()
-            finally:
-                grouped_handler.flush_grouped()
-                logger.removeHandler(grouped_handler)
-                logger.addHandler(file_handler)
-        logger.debug(f"Evaluated {n_scenarios} scenarios in {time.perf_counter() - start:.2f}s.")
-
-        passingRates = self.passingRates()
-        cumulativePassingRates = self.cumulativePassingRates() if self.computeCumulativePassingRates else None
-        table = self.createPassingRateTable(passingRates, cumulativePassingRates)
-        return table
-
-    def _execute_scenario_threads(self):
-        """
-        Evaluate all scenarios in a thread pool (shared by the grouped and plain logging paths).
-
-        Every worker exception is logged and, once all scenarios have finished, re-raised as a
-        RuntimeError naming the failed scenarios, so that a failed scenario can never end up in the
-        passing rates.
-        """
-        logger.debug("Entering multithreading evaluation of scenarios.")
-        failures = []
-        with ThreadPoolExecutor(max_workers=self.nThreads, thread_name_prefix="Scenario") as executor:
-            futures = {
-                executor.submit(self.compute_and_evaluate_scenario, i, scenario): i
-                for i, scenario in enumerate(self.scenarios)
-            }
-            for future, i in futures.items():
-                try:
-                    future.result()
-                except Exception as exc:
-                    logger.error(
-                        f"Scenario {i+1}/{len(self.scenarios)} (displacement {self.scenarios[i].displacement}) failed",
-                        exc_info=exc,
-                    )
-                    failures.append((i, exc))
-        if failures:
-            failed_ids = ", ".join(str(i + 1) for i, _ in failures)
-            raise RuntimeError(
-                f"{len(failures)} of {len(self.scenarios)} scenarios failed during evaluation "
-                f"(scenario {failed_ids}); see the log for the tracebacks."
-            ) from failures[0][1]
-        logger.debug("All threads completed.")
-
-
-    def compute_and_evaluate_scenario(self,scenario_idx, scenario):
-        """
-            Compute the dose image for a scenario, and evaluate the clinical goals.
-
-        Parameters
-        ----------
-        scenario_idx : int
-            The index of the scenario being evaluated.
-        scenario : Scenario
-            The scenario object containing displacement and probability information for evaluation.
-
-        Returns
-        -------
-        None
-
-        """
-        # name the pool thread after the scenario so that the grouped log stays readable per scenario
-        threading.current_thread().name = f"Scenario-{scenario_idx+1}"
-        logger.info(f"Starting evaluation of scenario {scenario_idx+1}/{len(self.scenarios)}")
-        start = time.perf_counter()
-        if self.blurred_dose is not None:
-            if np.allclose(scenario.displacement % 1, 0, atol=1e-6):
-                scenario.compute_shifted_image(self.blurred_dose, scenario.displacement)
-                logger.debug(f"{scenario.displacement}: Using blurred dose for evaluation")
-            elif self.half_shifted_dose is not None:
-                shift = np.array(scenario.displacement) - 0.5
-                scenario.compute_shifted_image(self.half_shifted_dose, shift)
-                logger.debug(f"{scenario.displacement}: Using half-shifted blurred dose for evaluation, with corrected shift: {shift}")
-            
-        # Fractionation is not considered, we use the original dose image for evaluation
-        else:
-            if np.allclose(scenario.displacement % 1, 0, atol=1e-6):
-                scenario.compute_shifted_image(self.patientData.doseImage, scenario.displacement)
-                logger.debug(f"{scenario.displacement}: Using original dose for evaluation")
-            elif self.half_shifted_dose is not None:
-                shift = np.array(scenario.displacement) - 0.5
-                scenario.compute_shifted_image(self.half_shifted_dose, shift)
-                logger.debug(f"{scenario.displacement}: Using half shifted dose for evaluation, with corrected shift: {shift}")
-            
-
-        dvh_dict = {}
-        # only the ROIs of the probabilistic goals are needed here, not every mask in patientData
-        for mask in dict.fromkeys(goal.maskName for goal in self.patientData.probabilisticGoalsList):
-            logger.debug(f"Evaluating scenario {scenario_idx+1}/{len(self.scenarios)} for mask {mask} with displacement {scenario.displacement} and probability {scenario.probability}.")
-            dvh_dict[mask] = DVH(dosemap=scenario.doseImage, mask=self.patientData.maskDict[mask], spacing=self.patientData.spacing)
-        for goal in self.patientData.probabilisticGoalsList:
-            logger.debug(f"computing goal {goal} for mask {goal.maskName} for scenario {scenario_idx+1}/{len(self.scenarios)} with displacement {scenario.displacement} and probability {scenario.probability}.")
-            goal.compute(dvh_dict[goal.maskName], scenario_idx=scenario_idx)
-        scenario.delete_doseImage()
-        failed = [f"{goal.maskName} {goal} ({goal.valueList[scenario_idx]:.4f})" for goal in self.patientData.probabilisticGoalsList if not goal.successList[scenario_idx]]
-        logger.debug(
-            f"Scenario {scenario_idx+1}/{len(self.scenarios)} evaluated in {time.perf_counter() - start:.2f}s: "
-            f"{len(self.patientData.probabilisticGoalsList) - len(failed)}/{len(self.patientData.probabilisticGoalsList)} probabilistic goals passed, failed: {'; '.join(failed) or 'none'}."
-        )
-
-    @log_call(log_result=True)
     def computeNominalValues(self):
-        """
-        Compute nominal values for each clinical goal based on the scenario with displacement closest to [0, 0, 0].
-        If fractionation is simulated, the nominal values are computed on a non-blurred dose since it represents
-        a 0 setup error and 0 random error at each fraction.
+        """Values of the clinical goals without errors, and whether they are met."""
+        return self.result.nominal_values, self.result.nominal_successes
 
-        Returns
-        -------
-        value_list : list
-            A list of nominal values corresponding to each clinical goal, or None if no nominal scenario is found.
-        success_list : list
-            A list of boolean values indicating whether each clinical goal is achieved in the nominal scenario, or
-            None if no nominal scenario is found.
-        """
-        value_list = []
-        success_list = []
-        dvh_dict = {}
+    def passingRates(self) -> list:
+        """Passing rate of each probabilistic goal."""
+        return self.result.passing_rates()
 
-        nominal_dose = self.patientData.doseImage
-        logger.info(f"Computing nominal values for clincal goals, without dose blurring, using nominal index: {self.nominal_index}")
-        # We need to recompute the goals for a non_blured_dose
-        if self.blurred_dose is not None:
+    def cumulativePassingRates(self) -> list:
+        """Cumulative passing rate of each probabilistic goal, in order."""
+        return self.result.cumulative_passing_rates()
 
-            for maskname in dict.fromkeys(goal.maskName for goal in self.patientData.clinicalGoalsList):
-
-                dvh_dict[maskname] = DVH(dosemap=nominal_dose, mask=self.patientData.maskDict[maskname], spacing=self.patientData.spacing)
-            for goal in self.patientData.clinicalGoalsList:
-                value, success = goal.compute(dvh_dict[goal.maskName])
-                value_list.append(value)
-                success_list.append(success)
-
-        # We can use the nominal index to directly get the values from the goal's valueList
-        else:
-            if self.nominal_index is None:
-                logger.debug("No zero-displacement scenario: the nominal values of the probabilistic goals are reported as N/A.")
-            for maskname in dict.fromkeys(goal.maskName for goal in self.patientData.clinicalGoalsList):
-
-                dvh_dict[maskname] = DVH(dosemap=nominal_dose, mask=self.patientData.maskDict[maskname], spacing=self.patientData.spacing)
-            for goal in self.patientData.clinicalGoalsList:
-                if goal.probabilistic:
-                    value = goal.valueList[self.nominal_index] if self.nominal_index is not None and len(goal.valueList) > self.nominal_index else None
-                    value_list.append(value)
-                    success = goal.successList[self.nominal_index] if self.nominal_index is not None else None
-                    success_list.append(success)
-                else:
-                    value, success = goal.compute(dvh_dict[goal.maskName])
-                    value_list.append(value)
-                    success_list.append(success)
-
-        return value_list, success_list
-
-    def passingRates(self)->list:
-        """
-        Compute passing rates for each clinical goal.
-
-        Returns
-        -------
-        list
-            A list of passing rates corresponding to each clinical goal.
-        """
-        logger.debug(f"Computing passing rates for {len(self.patientData.clinicalGoalsList)} clinical goals.")
-        passingRates = []
-        for goal in self.patientData.probabilisticGoalsList:
-            p = np.sum(self.prob_list[goal.successList])
-            passingRates.append(p)
-        return passingRates
-
-
-    def cumulativePassingRates(self)->list:
-        """
-        Compute cumulative passing rates for ordered clinical goals.
-
-        Returns
-        -------
-        list
-            A list of cumulative passing rates corresponding to each clinical goal in order.
-
-        """
-
-        logger.debug(f"Computing cumulative passing rates for {len(self.patientData.clinicalGoalsList)} clinical goals.")   
-        cumulativeSuccessList = np.ones_like(self.scenarios, dtype=bool)
-        cumulativePassingRateList = []
-        for goal in self.patientData.probabilisticGoalsList:
-            cumulativeSuccessList = np.logical_and(cumulativeSuccessList, goal.successList)
-            cumulativePassingRate = np.sum(self.prob_list[cumulativeSuccessList])
-            cumulativePassingRateList.append(cumulativePassingRate)
-
-        return cumulativePassingRateList
-
-    @log_call(log_result=True)
-    def createPassingRateTable(self, passingRates: list,cumulativePassingRates=None) -> pd.DataFrame:
-        """
-        Create a DataFrame table summarizing clinical goals, nominal values, passing rates, and cumulative passing rates if computed.
-
-        Parameters
-        ----------
-        passingRates : list
-            A list of passing rates corresponding to each clinical goal.
-        cumulativePassingRates : list, optional
-            A list of cumulative passing rates corresponding to each clinical goal in order, required if computeCumulativePassingRate is True.
-
-        Returns
-        -------
-        pd.DataFrame
-            A DataFrame containing clinical goals, nominal values, nominal success, passing rates, and cumulative passing rates if computed.
-        """
-
-        headers = ["Mask Name", "Clinical Goal", "Nominal Value", "Nominal Success", "Passing Rate","Probabilistic Objective"]
-        if cumulativePassingRates is not None:
-            headers.append("Cumulative Passing Rate")
-        headers.append("Success Array")
-        headers.append("Value Array")
-
-        nominal_value,nominal_success = self.computeNominalValues()
-
-        # The rates were computed by iterating over probabilisticGoalsList; look them up by goal identity
-        # instead of by position in clinicalGoalsList, which also holds the non-probabilistic goals.
-        rate_index = {id(goal): k for k, goal in enumerate(self.patientData.probabilisticGoalsList)}
-
-        rows = []
-        for i, goal in enumerate(self.patientData.clinicalGoalsList):
-            if goal.probabilistic:
-                k = rate_index.get(id(goal))
-                if k is None:
-                    raise ValueError(
-                        f"Clinical goal {goal} ({goal.maskName}) is flagged probabilistic but is not part of "
-                        "patientData.probabilisticGoalsList; assign clinicalGoalsList after setting the flag."
-                    )
-                row = {
-                    "Mask Name": goal.maskName,
-                    "Clinical Goal": str(goal),
-                    "Nominal Value": float(nominal_value[i]) if nominal_value[i] is not None else "N/A",
-                    "Nominal Success": nominal_success[i] if nominal_success[i] is not None else "N/A",
-                    "Passing Rate": passingRates[k],
-                    "Probabilistic Objective": goal.probabilistic
-                }
-
-                if cumulativePassingRates is not None:
-                    row["Cumulative Passing Rate"] = cumulativePassingRates[k]
-                row["Success Array"] = goal.successList
-                row["Value Array"] = goal.valueList
-            else:
-                row = {
-                    "Mask Name": goal.maskName,
-                    "Clinical Goal": str(goal),
-                    "Nominal Value": float(nominal_value[i]) if nominal_value[i] is not None else "N/A",
-                    "Nominal Success": nominal_success[i] if nominal_success[i] is not None else "N/A",
-                    "Passing Rate": "N/A",
-                    "Probabilistic Objective": goal.probabilistic,
-                    "Success Array": "N/A",
-                    "Value Array": "N/A"
-                }
-
-            rows.append(row)
-            logger.debug("Passing rate table row: " + ", ".join(f"{key}: {value}" for key, value in row.items() if key not in ("Success Array", "Value Array")))
-
-        table = pd.DataFrame(rows, columns=headers)
-        return table
-
-    @log_call(log_result=True)
-    def blur_dose(self, dosemap: np.ndarray) -> np.ndarray:
-        """
-        Apply Gaussian blurring to the dose map based on the random setup error parameters.
-
-        Parameters
-        ----------
-        dosemap : np.ndarray
-            A 3D array representing the original dose map.
-        rand_parameters : dict
-            A dictionary containing the standard deviations for blurring in x, y, and z directions (in mm):
-            - 'sigma_x': Standard deviation in x direction
-            - 'sigma_y': Standard deviation in y direction
-            - 'sigma_z': Standard deviation in z direction
-
-        Returns
-        -------
-        np.ndarray
-            A 3D array representing the blurred dose map.
-        """
-      
-        rand_parameters = self.sampler.UncertaintyModel.rand_parameters
-        
-        sigma_x = rand_parameters['sigma_x']
-        sigma_y = rand_parameters['sigma_y']
-        sigma_z = rand_parameters['sigma_z']
-        print(f"Blurring dose map with sigma_x={sigma_x}, sigma_y={sigma_y}, sigma_z={sigma_z}")
-        print(f"Voxel spacing: {self.patientData.spacing}")
-        blurred_dosemap = sp.ndimage.gaussian_filter(dosemap, sigma=[sigma_x, sigma_y, sigma_z] / self.patientData.spacing)
-        logger.debug(
-            f"Dose blurred with sigma {np.array([sigma_x, sigma_y, sigma_z])} mm, i.e. {[sigma_x, sigma_y, sigma_z] / self.patientData.spacing} voxels; "
-            f"max dose {np.max(dosemap):.3f} before and {np.max(blurred_dosemap):.3f} after blurring."
-        )
-        return blurred_dosemap
-    
-    
     def runSettings(self) -> dict:
-        """
-        Collect the settings needed to repeat this evaluation.
+        """Collect the settings needed to repeat this evaluation."""
+        return run_settings(self.patientData, self.sampler.UncertaintyModel, self.scenario_table)
 
-        Returns
-        -------
-        dict
-            Code version, date, uncertainty model, sampling and dose settings. Lengths are in mm and doses in Gy.
-        """
-        model = self.sampler.UncertaintyModel
-        manual_input = getattr(model, "manual_input", None)
-        return {
-            "Code Version": code_version(),
-            "Date": datetime.now().isoformat(timespec="seconds"),
-            "Uncertainty Model": {
-                "Name": model.name,
-                "Margin": getattr(model, "marginSize", None) if manual_input is None else None,  # not used with manual input
-                "Manual Input": manual_input,
-                "Number Of Fractions": getattr(model, "n_fractions", None),
-                "Systematic (scenarios)": model.sys_parameters,
-                "Random (dose blurring)": model.rand_parameters,
-            },
-            "Sampling": {
-                "Method": type(self.sampler).__name__,
-                "Maximum Displacement": getattr(self.sampler, "_max_displacements", None),
-                "Requested Probability Mass": getattr(self.sampler, "probabilityMass", None),
-                "Enhanced": getattr(self.sampler, "enhanced", None),
-                "Number Of Scenarios": len(self.scenarios),
-            },
-            "Dose": {
-                "Spacing": np.asarray(self.patientData.spacing),
-                "Grid Size": self.patientData.doseImage.shape,
-                "Prescribed Dose": self.patientData.prescribedDose,
-            },
-        }
-
-    @log_call(log_result=True)
     def saveTableToJSON(self, table: pd.DataFrame, filepath: str = "passing_rate_table.json"):
-        """
-        Save passing rate results as a compact but human-readable JSON file, together with the settings
-        needed to repeat the run and the shift (in mm) and goal values of every scenario.
-
-        Parameters
-        ----------
-        table : pd.DataFrame
-            A DataFrame containing clinical goals, nominal values, passing rates,
-            cumulative passing rates if computed, and per-goal arrays.
-        filepath : str, optional
-            The file path where the JSON table will be saved. Default is "passing_rate_table.json".
-
-        Returns
-        -------
-        None
-        """
-        import json
-
-        def _json_safe(value):
-            if isinstance(value, np.ndarray):
-                return value.tolist()
-            if isinstance(value, np.generic):
-                return value.item()
-            if isinstance(value, pd.Series):
-                return [_json_safe(v) for v in value.tolist()]
-            if isinstance(value, list):
-                return [_json_safe(v) for v in value]
-            if isinstance(value, tuple):
-                return [_json_safe(v) for v in value]
-            if isinstance(value, dict):
-                return {k: _json_safe(v) for k, v in value.items()}
-            return value
-
-        def _is_na(value):
-            if value is None:
-                return True
-            if isinstance(value, str) and value.strip().upper() == "N/A":
-                return True
-            try:
-                return bool(pd.isna(value))
-            except Exception:
-                return False
-
-        exported_table = table.copy()
-
-        # Probability array is shared across goals; keep once at top-level only.
-        if "Probability Array" in exported_table.columns:
-            exported_table = exported_table.drop(columns=["Probability Array"])
-
-        table_records = []
-        for row in exported_table.to_dict(orient="records"):
-            cleaned_row = _json_safe(row)
-            is_probabilistic = bool(cleaned_row.get("Probabilistic Objective", False))
-            if is_probabilistic and "Value Array" in cleaned_row:
-                cleaned_row["Value Array"] = [round(v, 5) for v in cleaned_row["Value Array"]]
-
-            # For non-probabilistic objectives, remove probabilistic metrics.
-            if not is_probabilistic:
-                for key in [
-                    "Success Array",
-                    "Value Array",
-                    "Passing Rate",
-                    "Cumulative Passing Rate",
-                ]:
-                    cleaned_row.pop(key, None)
-
-            # Drop remaining empty placeholders to keep the JSON compact.
-            cleaned_row = {k: v for k, v in cleaned_row.items() if not _is_na(v)}
-            table_records.append(cleaned_row)
-
-        payload = {
-            "Probability Mass": float(np.sum(self.prob_list)),
-            "Patient ID": self.patientData.patientID,
-            "Settings": _json_safe(self.runSettings()),
-            "Probability Array": _json_safe(np.array(self.prob_list)),
-            "Shift Array (mm)": _json_safe(np.round([s.displacement * np.asarray(self.patientData.spacing) for s in self.scenarios], 5)),
-            "Table": table_records,
-        }
-
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=4)
+        """Save the table, the scenarios and the settings as a JSON file for the results viewer."""
+        save_json(filepath, table, self.prob_list, self.scenario_table.columns("x", "y", "z"), self.patientData.patientID, self.runSettings())

@@ -9,6 +9,7 @@ import inspect
 import threading
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
 
@@ -166,3 +167,21 @@ class GroupedMemoryHandler(logging.Handler):
                     self.target_handler.emit(record)
 
             self._buffers.clear()
+
+
+@contextmanager
+def group_log_by_thread():
+    """Write the log file grouped by thread while the block runs. Does nothing without a log file."""
+    file_handler = next((h for h in logger.handlers if isinstance(h, logging.FileHandler)), None)
+    if file_handler is None:
+        yield
+        return
+    grouped_handler = GroupedMemoryHandler(target_handler=file_handler)
+    logger.removeHandler(file_handler)
+    logger.addHandler(grouped_handler)
+    try:
+        yield
+    finally:
+        grouped_handler.flush_grouped()
+        logger.removeHandler(grouped_handler)
+        logger.addHandler(file_handler)

@@ -120,6 +120,14 @@ class PatientData:
             self._clinicalGoalsList = [goal for goal in self._clinicalGoalsList if id(goal) not in unreachable]
             self._probabilisticGoalsList = [goal for goal in self._probabilisticGoalsList if id(goal) not in unreachable]
 
+    def settings(self) -> dict:
+        """Settings of the dose to store with the results. Lengths are in mm and doses in Gy."""
+        return {
+            "Spacing": np.asarray(self._spacing),
+            "Grid Size": self._doseImage.shape,
+            "Prescribed Dose": self.prescribedDose,
+        }
+
     def getClinicalGoalsForStructure(self, structureName: str) -> list:
         """
         Return a list of clinical goals associated with the specified structure name.
