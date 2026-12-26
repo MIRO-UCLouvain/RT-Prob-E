@@ -1,5 +1,5 @@
-import numpy as np
-from ._abstractUncertaintyModel import AbstractUncertaintyModel
+"""Old name, kept so that existing scripts keep working. The code is in uncertainty/truncated_gaussian_setup.py."""
 
-class TruncatedGaussian3DUncertaintyModel(AbstractUncertaintyModel):
-    pass
+from Probabilistic_Evaluation.uncertainty.truncated_gaussian_setup import TruncatedGaussian3DUncertaintyModel
+
+__all__ = ["TruncatedGaussian3DUncertaintyModel"]
