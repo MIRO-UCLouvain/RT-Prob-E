@@ -7,6 +7,7 @@ from scipy.ndimage import shift
 
 from Probabilistic_Evaluation.case.grid import resample_image, resample_mask, resampling_grid
 from Probabilistic_Evaluation.case.roi_mask import get_partial_volume_mask
+from Probabilistic_Evaluation.goals.dvh import linearInterpolator
 from Probabilistic_Evaluation.logging_utils import logger
 from Probabilistic_Evaluation.timing import Timer, timed
 
@@ -79,37 +80,3 @@ def shift_dose_for_enhanced_sampling(doseImage):
         logger.debug(f"Shifting dose image for enhanced sampling by {shift_vec} voxels.")
         half_shifted_dose = shift(doseImage, shift=shift_vec, order=1, mode='nearest' )  
         return half_shifted_dose
-
-
-def linearInterpolator(x: float, x_array: np.ndarray, y_array: np.ndarray) -> float:
-    """
-    Linear interpolation helper.
-
-    Parameters
-    ----------
-    x : float
-        Target x value.
-    x_array : np.ndarray
-        Monotonic array of x values.
-    y_array : np.ndarray
-        Array of y values corresponding to x_array.
-
-    Returns
-    -------
-    float
-        Interpolated y value at x.
-    """
-    if x <= x_array[0]:
-        return y_array[0]
-    if x >= x_array[-1]:
-        return y_array[-1]
-
-    idx = np.searchsorted(x_array, x) - 1
-
-    x0, x1 = x_array[idx], x_array[idx + 1]
-    y0, y1 = y_array[idx], y_array[idx + 1]
-
-    if x1 == x0:
-        return y0
-
-    return y0 + (y1 - y0) * (x - x0) / (x1 - x0)

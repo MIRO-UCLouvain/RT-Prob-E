@@ -2,10 +2,18 @@ import json
 import numpy as np
 import time
 
-from Probabilistic_Evaluation.data.clinicalGoals._clinicalGoal import AbstractClinicalGoal
-from Probabilistic_Evaluation.data.clinicalGoals import * 
-from Probabilistic_Evaluation.logging_utils import log_call, logger
 from Probabilistic_Evaluation.case.roi_mask import get_partial_volume_mask
+from Probabilistic_Evaluation.goals import (
+    AbstractClinicalGoal,
+    DCCClinicalGoal,
+    DMaxClinicalGoal,
+    DMeanClinicalGoal,
+    DMinClinicalGoal,
+    DXClinicalGoal,
+    VCCClinicalGoal,
+    VXClinicalGoal,
+)
+from Probabilistic_Evaluation.logging_utils import log_call, logger
 from Probabilistic_Evaluation.timing import timed
 
 
@@ -175,4 +183,3 @@ class clinicalgoalsreader():
         with open(self.path, "r", encoding="utf-8") as f:
             goals = json.load(f)
         return goals
-    
