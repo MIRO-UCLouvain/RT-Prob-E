@@ -1,16 +1,5 @@
-class RTStruct:
-    """
-    A collection of ROI contours extracted from an RTSTRUCT DICOM file.
+"""Old name, kept so that existing scripts keep working. The code is in case/contours.py."""
 
-    Attributes
-    ----------
-    name : list of str
-        The names of all ROIs contained in the RTSTRUCT.
-    seriesInstanceUID : str
-        The DICOM SeriesInstanceUID referenced by the RTSTRUCT.
-    """
+from Probabilistic_Evaluation.case.contours import RTStruct
 
-    def __init__(self, contours, seriesInstanceUID=None):
-        self._contours = contours
-        self.name = [contour.name for contour in contours]
-        self.seriesInstanceUID = seriesInstanceUID
+__all__ = ["RTStruct"]

@@ -5,7 +5,8 @@ import time
 from Probabilistic_Evaluation.data.clinicalGoals._clinicalGoal import AbstractClinicalGoal
 from Probabilistic_Evaluation.data.clinicalGoals import * 
 from Probabilistic_Evaluation.logging_utils import log_call, logger
-from Probabilistic_Evaluation.utils import timed, get_partial_volume_mask
+from Probabilistic_Evaluation.case.roi_mask import get_partial_volume_mask
+from Probabilistic_Evaluation.timing import timed
 
 
 class clinicalgoalsreader():
