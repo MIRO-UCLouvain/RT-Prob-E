@@ -14,9 +14,16 @@ class DoseModel(ABC):
     supports : frozenset
         The errors this model can handle, as pairs of what the error changes and how often it is drawn, for example
         ("position", "treatment") for a systematic and ("position", "fraction") for a random setup error.
+    planned_dose_without_errors : bool
+        True when a scenario without any error gives exactly the planned dose, so that its values are the nominal values.
     """
 
     supports = frozenset()
+    planned_dose_without_errors = True
+
+    def settings(self) -> dict:
+        """Settings of this model to store with the results. Nothing by default."""
+        return {}
 
     def check(self, uncertainty):
         """Stop with a ValueError when the uncertainty model holds an error that this dose model would ignore."""
