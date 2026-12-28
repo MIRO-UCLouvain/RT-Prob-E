@@ -84,7 +84,8 @@ def evaluate(patient, uncertainty, scenarios, dose_model, nThreads: int = -1) ->
             )
 
     values, successes = _run_scenarios(patient, goals, scenarios, dose_model, nThreads if nThreads > 0 else default_threads())
-    nominal_values, nominal_successes = _nominal(patient, uncertainty, scenarios, column, values, successes)
+    use_scenario = dose_model.planned_dose_without_errors and ("position", "fraction") not in uncertainty.errors
+    nominal_values, nominal_successes = _nominal(patient, use_scenario, scenarios, column, values, successes)
     return EvaluationResult(
         rois=[goal.maskName for goal in patient.clinicalGoalsList],
         goals=[str(goal) for goal in patient.clinicalGoalsList],
@@ -96,18 +97,21 @@ def evaluate(patient, uncertainty, scenarios, dose_model, nThreads: int = -1) ->
         probabilities=scenarios.probabilities,
         shifts=scenarios.columns("x", "y", "z"),
         patient_id=patient.patientID,
-        settings=run_settings(patient, uncertainty, scenarios),
+        settings=run_settings(patient, uncertainty, scenarios, dose_model),
+        other_errors={name: scenarios.columns(name)[:, 0] for name in scenarios.names if name not in ("x", "y", "z")},
     )
 
 
-def run_settings(patient, uncertainty, scenarios) -> dict:
+def run_settings(patient, uncertainty, scenarios, dose_model=None) -> dict:
     """Collect the settings needed to repeat the evaluation. Lengths are in mm and doses in Gy."""
+    dose_model_settings = dose_model.settings() if dose_model is not None else {}
     return {
         "Code Version": code_version(),
         "Date": datetime.now().isoformat(timespec="seconds"),
         "Uncertainty Model": uncertainty.settings(),
         "Sampling": {**scenarios.settings, "Number Of Scenarios": len(scenarios)},
         "Dose": patient.settings(),
+        **({"Dose Model": dose_model_settings} if dose_model_settings else {}),
     }
 
 
@@ -169,16 +173,16 @@ def _run_scenarios(patient, goals, scenarios, dose_model, nThreads):
     return values, successes
 
 
-def _nominal(patient, uncertainty, scenarios, column, values, successes):
+def _nominal(patient, use_scenario, scenarios, column, values, successes):
     """
     Value and success of every goal without any error, on the planned dose.
 
-    Without random errors the scenario without a shift is the planned dose, so its values are used for the probabilistic
-    goals. When that scenario was left out, they are not known (None).
+    With ``use_scenario`` the scenario without any error is the planned dose, so its values are used for the
+    probabilistic goals. When that scenario was left out, they are not known (None).
     """
     logger.info("Computing the nominal values of the clinical goals on the planned dose.")
     index = scenarios.nominal_index
-    recompute = ("position", "fraction") in uncertainty.errors
+    recompute = not use_scenario
     if index is None and not recompute:
         logger.debug("No zero-displacement scenario: the nominal values of the probabilistic goals are reported as N/A.")
     goals = [goal for goal in patient.clinicalGoalsList if recompute or not goal.probabilistic]

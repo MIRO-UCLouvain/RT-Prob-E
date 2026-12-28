@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 
-def save_json(filepath, table: pd.DataFrame, probabilities, shifts, patient_id, settings: dict):
+def save_json(filepath, table: pd.DataFrame, probabilities, shifts, patient_id, settings: dict, other_errors: dict = None):
     """
     Save the results as a compact but readable JSON file, with what is needed to repeat the evaluation.
 
@@ -24,6 +24,8 @@ def save_json(filepath, table: pd.DataFrame, probabilities, shifts, patient_id, 
         Patient ID.
     settings : dict
         Code version, date, uncertainty model, sampling and dose settings.
+    other_errors : dict or None
+        Other errors of every scenario by name, such as the density error in percent. Only written when there are any.
     """
     exported_table = table.copy()
 
@@ -58,6 +60,7 @@ def save_json(filepath, table: pd.DataFrame, probabilities, shifts, patient_id, 
         "Settings": _json_safe(settings),
         "Probability Array": _json_safe(np.array(probabilities)),
         "Shift Array (mm)": _json_safe(np.round(shifts, 5)),
+        **({"Other Errors": {name: _json_safe(np.round(error, 5)) for name, error in other_errors.items()}} if other_errors else {}),
         "Table": table_records,
     }
 

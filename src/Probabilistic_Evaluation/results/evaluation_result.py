@@ -35,6 +35,8 @@ class EvaluationResult:
         Patient ID to store with the results.
     settings : dict
         What is needed to repeat the evaluation.
+    other_errors : dict
+        The errors of every scenario other than the setup error by name, for example the density error in percent.
     """
 
     rois: list
@@ -48,6 +50,7 @@ class EvaluationResult:
     shifts: np.ndarray
     patient_id: str | None = None
     settings: dict = field(default_factory=dict)
+    other_errors: dict = field(default_factory=dict)
 
     def passing_rates(self) -> list:
         """Passing rate of every probabilistic goal."""
@@ -90,4 +93,4 @@ class EvaluationResult:
     def save_json(self, filepath, table: pd.DataFrame = None):
         """Write the table (by default the full one), the scenarios and the settings to a JSON file for the results viewer."""
         table = self.table() if table is None else table
-        save_json(filepath, table, self.probabilities, self.shifts, self.patient_id, self.settings)
+        save_json(filepath, table, self.probabilities, self.shifts, self.patient_id, self.settings, self.other_errors)
