@@ -68,7 +68,7 @@ Every part only uses the parts below it. The four working parts do not use each 
 |---|---|---|
 | Outside world | `io/`, `ui/` | DICOM and goals file; goals editor and results viewer |
 | Loop | `evaluate.py` | check, prepare, run all scenarios, collect the values |
-| Working parts | `scenarios/` | scenario table, Voronoi grid, random draws, density errors added to setup scenarios |
+| Working parts | `scenarios/` | scenario table, Voronoi grid (photon), random treatments (proton) |
 | | `dose/` | dose of a scenario: `PhotonShift` (blur and shift the planned dose), `ProtonLibrary` (nearest pre-calculated dose) |
 | | `goals/` | dose-volume histogram and the seven goal types |
 | | `results/` | passing rates, table, JSON file, code version |
@@ -103,13 +103,17 @@ result.save_json("result.json")
 
 The dose of a proton plan changes shape when the patient moves or the density is wrong, so the planned dose cannot simply be
 shifted. `ProtonLibrary` calculates the dose once for a grid of setup errors combined with a series of density errors. Every
-fraction of a scenario then takes the nearest of these doses, and only the error that is left over is applied by moving that dose.
+fraction of a treatment then takes the nearest of these doses, and only the error that is left over is applied by moving that dose.
+
+There are no Voronoi cells for protons. Every simulated treatment draws one systematic setup error and one density error, and
+every fraction draws its own random setup error. All treatments count equally, so the passing rate is an estimate and not a
+lower bound.
 
 The only part to write is the dose engine. All arrays are on the grid of the patient, with axes (x, y, z):
 
 ```python
 from Probabilistic_Evaluation.dose import ProtonDoseEngine, ProtonLibrary, water_equivalent_depth
-from Probabilistic_Evaluation.scenarios import SetupDensitySampling
+from Probabilistic_Evaluation.scenarios import RandomTreatmentSampling
 from Probabilistic_Evaluation.uncertainty import SetupDensityUncertaintyModel
 
 
@@ -130,8 +134,7 @@ class MyEngine(ProtonDoseEngine):
 
 
 uncertainty = SetupDensityUncertaintyModel(Gaussian3DUncertaintyModel(marginSize=3, n=28, simulateRandom=True), density_sigma=1.5)
-setup_sampler = VoronoiSampling(uncertainty.setup, max_displacements=np.array([5.0, 5.0, 5.0]))
-sampler = SetupDensitySampling(uncertainty, setup_sampler, probabilityMass=0.99)
+sampler = RandomTreatmentSampling(uncertainty, number_of_treatments=1000, seed=0)
 dose_model = ProtonLibrary(MyEngine(), folder="library_of_this_plan")
 
 result = evaluate(patient, uncertainty, make_scenarios(patient, sampler), dose_model)

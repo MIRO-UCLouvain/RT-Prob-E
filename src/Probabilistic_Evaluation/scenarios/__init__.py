@@ -2,8 +2,8 @@
 
 from .base import AbstractsamplingMethod
 from .classical import ClassicalSampling
-from .setup_density import SetupDensitySampling
+from .random_treatments import RandomTreatmentSampling
 from .table import ScenarioTable
 from .voronoi import VoronoiSampling
 
-__all__ = ["AbstractsamplingMethod", "ClassicalSampling", "ScenarioTable", "SetupDensitySampling", "VoronoiSampling"]
+__all__ = ["AbstractsamplingMethod", "ClassicalSampling", "RandomTreatmentSampling", "ScenarioTable", "VoronoiSampling"]

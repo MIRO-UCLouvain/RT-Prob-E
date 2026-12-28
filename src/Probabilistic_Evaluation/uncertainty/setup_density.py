@@ -58,6 +58,23 @@ class SetupDensityUncertaintyModel(AbstractUncertaintyModel):
         """Cumulative probability at the point (x, y, z, density)."""
         return self.setup.cdf(x[:3]) * self.density_probability(-np.inf, x[3])
 
-    def sample(self, n):
-        """Draw n random errors, of shape (n, 4): x, y and z in mm and the density error in percent."""
-        return np.column_stack([self.setup.sample(n), np.random.normal(0.0, self.density_sigma, n)])
+    def sample(self, n, generator=None):
+        """
+        Draw the systematic setup error and the density error of n treatments.
+
+        Parameters
+        ----------
+        n : int
+            Number of treatments.
+        generator : np.random.Generator or None
+            Random generator, to repeat the same draws. By default the draws differ every time.
+
+        Returns
+        -------
+        np.ndarray
+            Of shape (n, 4): x, y and z in mm and the density error in percent.
+        """
+        generator = np.random.default_rng() if generator is None else generator
+        mean = [self.sys_parameters.get(f"mu_{axis}", 0.0) for axis in "xyz"]
+        sigma = [self.sys_parameters[f"sigma_{axis}"] for axis in "xyz"]
+        return generator.normal([*mean, 0.0], [*sigma, self.density_sigma], (n, 4))

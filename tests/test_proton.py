@@ -12,7 +12,7 @@ from Probabilistic_Evaluation.dose.photon import shift_dose_image
 from Probabilistic_Evaluation.dose.water_depth import distance_to_scaled_depth
 from Probabilistic_Evaluation.evaluate import evaluate, make_scenarios
 from Probabilistic_Evaluation.goals import DMeanClinicalGoal, DXClinicalGoal
-from Probabilistic_Evaluation.scenarios import ScenarioTable, SetupDensitySampling, VoronoiSampling
+from Probabilistic_Evaluation.scenarios import RandomTreatmentSampling, ScenarioTable, VoronoiSampling
 from Probabilistic_Evaluation.uncertainty import Gaussian3DUncertaintyModel, SetupDensityUncertaintyModel
 
 NAMES = ("x", "y", "z", "density")
@@ -59,39 +59,33 @@ def _difference(model, dose, expected):
 # ---- scenarios ----
 
 
-def test_density_errors_are_added_and_the_setup_scenarios_stay_the_same():
+def test_every_treatment_draws_its_own_systematic_and_density_error():
+    manual = {"sys_parameters": {"mu_x": 0, "mu_y": 0, "mu_z": 0, "sigma_x": 1.0, "sigma_y": 2.0, "sigma_z": 1.5}, "rand_parameters": None}
+    uncertainty = SetupDensityUncertaintyModel(Gaussian3DUncertaintyModel(manual_input=manual), 1.5)
+    table = RandomTreatmentSampling(uncertainty, 20000).scenarios()
+    assert table.names == NAMES and len(table) == 20000
+    assert np.allclose(table.values.mean(axis=0), 0, atol=0.06)
+    assert np.allclose(table.values.std(axis=0), [1.0, 2.0, 1.5, 1.5], rtol=0.03)
+    assert np.allclose(np.corrcoef(table.values.T), np.eye(4), atol=0.03)
+    assert len(np.unique(table.values[:, 0])) == len(np.unique(table.values[:, 3])) == 20000  # no grid
+    assert np.allclose(table.probabilities, 1 / 20000)
+
+
+def test_the_seed_repeats_the_treatments():
     uncertainty = _uncertainty()
-    setup_sampler = VoronoiSampling(uncertainty.setup, np.array([6.0, 6.0, 6.0]))
-    table = make_scenarios(_case()[0], SetupDensitySampling(uncertainty, setup_sampler))
-    setup = setup_sampler.scenarios(SPACING)
-    assert table.names == NAMES and len(table) == 19 * len(setup)
-    assert np.allclose(np.unique(table.columns("density")), np.arange(-9, 10) * 0.5)
-    summed = {}
-    for shift, probability in zip(table.columns("x", "y", "z"), table.probabilities):
-        summed[tuple(shift)] = summed.get(tuple(shift), 0) + probability
-    assert np.allclose([summed[tuple(shift)] for shift in setup.values], setup.probabilities)
-    assert np.all(np.diff(table.columns("density")[:, 0]) >= 0)  # one density error after the other
+    first, again, other = (RandomTreatmentSampling(uncertainty, 50, seed=seed).scenarios().values for seed in (1, 1, 2))
+    assert np.array_equal(first, again) and not np.array_equal(first, other)
+    with pytest.raises(ValueError, match="number_of_treatments"):
+        RandomTreatmentSampling(uncertainty, 0)
 
 
-def test_density_probabilities_are_those_of_the_gaussian():
-    uncertainty = _uncertainty()
-    sampler = SetupDensitySampling(uncertainty, VoronoiSampling(uncertainty.setup, np.array([2.0, 2.0, 2.0])), density_step=1.5)
-    errors, probabilities = sampler.density_errors()
-    assert np.allclose(errors, np.arange(-3, 4) * 1.5)
-    assert np.isclose(probabilities.sum(), 1)
-    assert np.isclose(probabilities[3], 0.3829249)  # within half a standard deviation
-    assert np.isclose(probabilities[0], 0.0062097)  # everything below -2.5 standard deviations
-
-
-def test_probability_mass_holds_for_setup_and_density_together():
-    uncertainty = _uncertainty()
-    patient = _case()[0]
-    table = make_scenarios(patient, SetupDensitySampling(uncertainty, VoronoiSampling(uncertainty.setup, np.array([6.0, 6.0, 6.0])), probabilityMass=0.9))
-    assert 0.9 <= table.probabilities.sum() < 0.93
-    kept = {tuple(np.round(row, 6)) for row in table.values}
-    assert all(tuple(np.round(row * sign, 6) + 0.0) in {tuple(np.array(k) + 0.0) for k in kept} for row in table.values[:20] for sign in (1, -1))
-    with pytest.raises(ValueError, match="setup and density errors together"):
-        SetupDensitySampling(uncertainty, VoronoiSampling(uncertainty.setup, np.array([6.0, 6.0, 6.0]), probabilityMass=0.9))
+def test_systematic_and_random_errors_together_have_the_full_spread():
+    systematic, random, n = 1.0, 2.0, 5
+    manual = {"sys_parameters": {"mu_x": 0, "mu_y": 0, "mu_z": 0, **{f"sigma_{a}": systematic for a in "xyz"}}, "rand_parameters": {f"sigma_{a}": random for a in "xyz"}}
+    uncertainty = SetupDensityUncertaintyModel(Gaussian3DUncertaintyModel(n=n, manual_input=manual), 1.5)
+    errors = ProtonLibrary(None, seed=3).fraction_errors(uncertainty, RandomTreatmentSampling(uncertainty, 20000).scenarios())
+    assert np.isclose(errors.var(), systematic**2 + random**2, rtol=0.02)
+    assert np.isclose((errors[:, 0] * errors[:, 1]).mean(), systematic**2, rtol=0.05)  # fractions share only the systematic error
 
 
 # ---- water-equivalent depth ----
@@ -258,16 +252,17 @@ def test_a_library_of_another_plan_is_refused(tmp_path):
 def test_whole_route_and_json(tmp_path):
     patient, engine = _case()
     uncertainty = _uncertainty(margin=4, random=True, n=10)
-    sampler = SetupDensitySampling(uncertainty, VoronoiSampling(uncertainty.setup, np.array([4.0, 4.0, 4.0])), density_step=1.0, probabilityMass=0.9)
-    scenarios = make_scenarios(patient, sampler)
+    scenarios = make_scenarios(patient, RandomTreatmentSampling(uncertainty, 60, spacing=SPACING))
     result = evaluate(patient, uncertainty, scenarios, ProtonLibrary(engine), nThreads=2)
     repeated = evaluate(patient, uncertainty, scenarios, ProtonLibrary(engine), nThreads=3)
     assert np.array_equal(result.values, repeated.values)
-    assert all(0 < rate <= scenarios.probabilities.sum() for rate in result.passing_rates())
+    assert all(0 < rate <= 1 for rate in result.passing_rates())
     result.save_json(tmp_path / "result.json")
     stored = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
-    assert np.allclose(stored["Other Errors"]["density"], scenarios.columns("density")[:, 0])
+    assert np.allclose(stored["Other Errors"]["density"], scenarios.columns("density")[:, 0], atol=1e-5)
     assert stored["Settings"]["Uncertainty Model"]["Density Sigma (%)"] == 1.5
+    assert stored["Settings"]["Sampling"] == {"Method": "RandomTreatmentSampling", "Seed": 0, "Number Of Scenarios": 60}
+    assert np.isclose(stored["Probability Mass"], 1)
     assert len(stored["Settings"]["Dose Model"]["Setup Errors In Library"]) == 33
 
 

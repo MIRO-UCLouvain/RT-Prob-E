@@ -16,6 +16,8 @@ from .photon import shift_dose_image
 from .proton_engine import ProtonDoseEngine
 from .water_depth import distance_to_scaled_depth
 
+DENSITY_STEP = 0.001  # leftover density errors are rounded to 0.1%, so that many treatments share the same distances
+
 
 class ProtonLibrary(DoseModel):
     """
@@ -26,9 +28,11 @@ class ProtonLibrary(DoseModel):
     1. every fraction gets the setup error of the scenario plus its own random error;
     2. the nearest setup error and the nearest density error of the library are taken;
     3. these are subtracted. The setup error that is left moves the dose of every beam by whole voxels, across that beam only:
-       a patient who moves along a beam does not change the depth at which it stops. The density error that is left moves
-       the dose of every beam along that beam, to the place with the same water-equivalent depth;
-    4. the doses of all fractions are averaged.
+       a patient who moves along a beam does not change the depth at which it stops;
+    4. the doses of all fractions are averaged per beam;
+    5. the density error that is left, which is the same in all fractions, moves the average dose of every beam along that
+       beam, to the place with the same water-equivalent depth. It is rounded to 0.1%, which is 0.05 mm at most at a depth
+       of 100 mm. The beams are then added.
 
     The random errors of the fractions of one treatment are drawn around their own mean, because the uncertainty model
     already adds the spread of that mean to the systematic error.
@@ -70,7 +74,7 @@ class ProtonLibrary(DoseModel):
         self.store = DoseStore(folder)
         self.seed = seed
         self.setup_nodes = self.density_nodes = None
-        self._cached_densities = 2  # density errors whose moved doses stay in memory; scenarios come ordered by density error
+        self._cached_densities = 2  # density errors of the library whose doses stay in memory; scenarios come ordered by density error
 
     def settings(self) -> dict:
         """Settings of the library and the engine to store with the results. Lengths are in mm and density errors in percent."""
@@ -91,7 +95,7 @@ class ProtonLibrary(DoseModel):
         self.check(uncertainty)
         self._spacing = np.asarray(patient.spacing, dtype=float)
         self._shape = patient.doseImage.shape
-        self._cache, self._lock = OrderedDict(), threading.Lock()
+        self._cache, self._distance, self._lock = OrderedDict(), {}, threading.Lock()
         self.engine.prepare(patient)
         directions = np.atleast_2d(np.asarray(self.engine.beam_directions, dtype=float))
         self._directions = directions / np.linalg.norm(directions, axis=1, keepdims=True)
@@ -145,9 +149,11 @@ class ProtonLibrary(DoseModel):
         across = leftover[:, :, None, :] - along if self.use_leftover_setup else np.zeros_like(along)
         voxels = np.round(across / self._spacing).astype(int)
         density = scenarios.columns("density")[:, 0] if "density" in scenarios.names else np.zeros(len(scenarios))
-        self._densities, density_index = np.unique(density, return_inverse=True)
-        density_index = np.asarray(density_index).ravel()
-        self._density_node = np.abs(self._densities[:, None] - self.density_nodes).argmin(axis=1)
+        density_node = np.abs(density[:, None] - self.density_nodes).argmin(axis=1)
+        taken = self.density_nodes[density_node]
+        # ratio of the sampled and the calculated density, as a whole number of steps from 1
+        steps = np.round(((1 + density / 100) / (1 + taken / 100) - 1) / DENSITY_STEP).astype(int) if self.use_leftover_density else np.zeros(len(density), dtype=int)
+        self._density_steps = sorted(set(steps.tolist()) - {0})
 
         # fractions with the same dose and the same whole-voxel movement are read once
         self._plan = {}
@@ -156,13 +162,13 @@ class ProtonLibrary(DoseModel):
             reads = []
             for beam in range(len(self._directions)):
                 counted = Counter(zip(node[i].tolist(), map(tuple, voxels[i, :, beam].tolist())))
-                reads += [(k, beam, moved, count / errors.shape[1]) for (k, moved), count in counted.items()]
-            self._plan[self._key(scenarios.row(i))] = (int(density_index[i]), reads)
-            self._needed |= {(k, int(self._density_node[density_index[i]])) for k in set(node[i].tolist())}
+                reads.append([(k, moved, count / errors.shape[1]) for (k, moved), count in counted.items()])
+            self._plan[self._key(scenarios.row(i))] = (int(density_node[i]), int(steps[i]), reads)
+            self._needed |= {(k, int(density_node[i])) for k in set(node[i].tolist())}
         self._margin = np.abs(voxels).max(axis=(0, 1, 2)).astype(int)
         logger.info(
             f"Leftover errors after taking the nearest dose: setup up to {np.linalg.norm(leftover, axis=-1).max():.2f} mm, "
-            f"density up to {np.abs(self._densities - self.density_nodes[self._density_node]).max():.2f}%."
+            f"density up to {np.abs(density - taken).max():.2f}%."
         )
 
     @staticmethod
@@ -183,26 +189,39 @@ class ProtonLibrary(DoseModel):
             raise ValueError("ProtonLibrary needs at least one probabilistic goal with a structure that is not empty.")
         ranges = [np.flatnonzero(inside.any(axis=tuple({0, 1, 2} - {axis}))) for axis in range(3)]
         self._box = tuple(slice(int(r[0]), int(r[-1]) + 1) for r in ranges)
-        around = [np.arange(s.start - m, s.stop + m) for s, m in zip(self._box, self._margin)]
-        self._moved_box = [np.clip(a, 0, n - 1) for a, n in zip(around, self._shape)]
 
-        # distance along every beam for every density error that is not in the library
-        self._distance = {}
-        reach = np.zeros(3)
-        if self.use_leftover_density:
-            scales = {d: (1 + self._densities[d] / 100) / (1 + self.density_nodes[j] / 100) for d, j in enumerate(self._density_node)}
-            scales = {d: scale for d, scale in scales.items() if not np.isclose(scale, 1, rtol=0, atol=1e-9)}
-            if scales:
-                depths = np.asarray(self.engine.water_depth())
-                if depths.shape != (len(self._directions), *self._shape):
-                    raise ValueError(f"The engine gives water depths of shape {depths.shape}, expected {(len(self._directions), *self._shape)}.")
-                for d, scale in scales.items():
-                    for b, direction in enumerate(self._directions):
-                        distance = distance_to_scaled_depth(depths[b], self._spacing, direction, scale, self._moved_box)
-                        self._distance[d, b] = distance
-                        reach = np.maximum(reach, np.abs(distance).max() * np.abs(direction) / self._spacing)
-        extra = np.ceil(reach).astype(int) + 2
-        self._stored_box = [np.arange(max(0, a[0] - e), min(n, a[-1] + e + 1)) for a, e, n in zip(self._moved_box, extra, self._shape)]
+        # the density step reads the dose farther along the beam: find out how far
+        self._depths, reach = None, np.zeros(3)
+        if self._density_steps:
+            self._depths = self._water_depths()
+            for step in {self._density_steps[0], self._density_steps[-1]}:
+                for b, direction in enumerate(self._directions):
+                    reach = np.maximum(reach, np.abs(self._distance_along_beam(step, b)).max() * np.abs(direction) / self._spacing)
+        extra = np.ceil(reach).astype(int) + 1
+        self._read_box = [np.arange(s.start - e, s.stop + e) for s, e in zip(self._box, extra)]
+        around = [np.arange(r[0] - m, r[-1] + m + 1) for r, m in zip(self._read_box, self._margin)]
+        self._stored_box = [np.clip(a, 0, n - 1) for a, n in zip(around, self._shape)]  # outside the grid: the edge
+
+    def _water_depths(self):
+        depths = np.asarray(self.engine.water_depth())
+        if depths.shape != (len(self._directions), *self._shape):
+            raise ValueError(f"The engine gives water depths of shape {depths.shape}, expected {(len(self._directions), *self._shape)}.")
+        return depths
+
+    def _distance_along_beam(self, step, beam):
+        """How far along a beam the dose must be read for a leftover density error, for the ROI box. It is calculated once."""
+        with self._lock:
+            entry = self._distance.setdefault((step, beam), {"lock": threading.Lock(), "distance": None})
+        with entry["lock"]:
+            if entry["distance"] is None:
+                box = [np.arange(s.start, s.stop) for s in self._box]
+                entry["distance"] = self._distance_in(box, beam, 1 + step * DENSITY_STEP, self._depths[beam])
+        return entry["distance"]
+
+    def _distance_in(self, box, beam, scale, depth):
+        """Distance along a beam to the scaled depth. It is limited to what a tissue with a fifth of the density of water needs."""
+        reach = min(30.0, max(1.0, 5 * abs(scale - 1) * float(depth.max())))
+        return distance_to_scaled_depth(depth, self._spacing, self._directions[beam], scale, box, reach)
 
     def _fill_library(self, patient):
         """Calculate the doses that are needed and not stored yet, one after the other."""
@@ -254,7 +273,7 @@ class ProtonLibrary(DoseModel):
         as far from it as from the dose that is not moved or moved the other way.
         """
         nominal = self.store.get(self._nominal)
-        depths = np.asarray(self.engine.water_depth()) if any(kind == "density" for _, _, kind, _ in tests) else None
+        depths = self._water_depths() if any(kind == "density" for _, _, kind, _ in tests) else None
         for key, b, kind, size in tests:
             dose = self.store.get(key)[b]
             if kind == "setup":
@@ -271,7 +290,7 @@ class ProtonLibrary(DoseModel):
 
     def _at_scaled_depth(self, dose, depth, beam, scale):
         """Move the stored part of a dose along a beam to the place with the scaled water-equivalent depth."""
-        distance = distance_to_scaled_depth(depth, self._spacing, self._directions[beam], scale, self._stored_box)
+        distance = self._distance_in(self._stored_box, beam, scale, depth)
         return self._read_along_beam(dose, [np.arange(len(s)) for s in self._stored_box], distance, beam)
 
     def _read_along_beam(self, dose, position, distance, beam):
@@ -296,36 +315,33 @@ class ProtonLibrary(DoseModel):
     def dose(self, scenario):
         """Dose of one scenario, with ``x``, ``y`` and ``z`` in mm and ``density`` in percent. Voxels outside the box around the ROIs with a goal are zero."""
         try:
-            density, reads = self._plan[self._key(scenario)]
+            density_node, step, reads = self._plan[self._key(scenario)]
         except KeyError:
             raise ValueError(f"Scenario {scenario} was not in the scenario table given to prepare.") from None
         total = np.zeros([s.stop - s.start for s in self._box], dtype=np.float32)
-        for node, beam, moved, weight in reads:
-            window = tuple(slice(m - v, m - v + n) for m, v, n in zip(self._margin, moved, total.shape))
-            total += weight * self._moved_dose(density, node)[beam][window]
+        position = [np.arange(s.start, s.stop) - r[0] for s, r in zip(self._box, self._read_box)]
+        for beam, beam_reads in enumerate(reads):
+            average = np.zeros([len(r) for r in self._read_box], dtype=np.float32)
+            for node, moved, weight in beam_reads:
+                window = tuple(slice(m - v, m - v + n) for m, v, n in zip(self._margin, moved, average.shape))
+                average += np.float32(weight) * self._library_dose(density_node, node)[beam][window]
+            if step == 0:
+                total += average[np.ix_(*position)]
+            else:
+                total += self._read_along_beam(average, position, self._distance_along_beam(step, beam), beam)
         dose = np.zeros(self._shape, dtype=np.float32)
         dose[self._box] = total
         return dose
 
-    def _moved_dose(self, density, node):
-        """Dose per beam of a setup error of the library at a sampled density error. It is made once, by the first thread that needs it."""
+    def _library_dose(self, density_node, node):
+        """Dose per beam from the library. It is read once from the folder, by the first thread that needs it."""
         with self._lock:
-            group = self._cache.setdefault(density, {})
-            self._cache.move_to_end(density)
+            group = self._cache.setdefault(density_node, {})
+            self._cache.move_to_end(density_node)
             while len(self._cache) > self._cached_densities:
                 self._cache.popitem(last=False)
             entry = group.setdefault(node, {"lock": threading.Lock(), "dose": None})
         with entry["lock"]:
             if entry["dose"] is None:
-                entry["dose"] = self._move_along_beams(density, node)
+                entry["dose"] = self.store.get((node, density_node))
         return entry["dose"]
-
-    def _move_along_beams(self, density, node):
-        """Apply the density error that is left over: read the dose of every beam at the same water-equivalent depth."""
-        stored = self.store.get((node, int(self._density_node[density])))
-        position = [m - s[0] for m, s in zip(self._moved_box, self._stored_box)]
-        distances = [self._distance.get((density, b)) for b in range(len(self._directions))]
-        return [
-            stored[b][np.ix_(*position)] if distance is None else self._read_along_beam(stored[b], position, distance, b)
-            for b, distance in enumerate(distances)
-        ]
