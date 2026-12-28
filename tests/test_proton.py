@@ -148,6 +148,24 @@ def test_the_leftover_brings_the_dose_closer_to_a_new_calculation(row):
     assert _difference(model, model.dose(scenario), exact) < 0.6 * _difference(nearest, nearest.dose(scenario), exact)
 
 
+@pytest.mark.parametrize("number, expected", [(1, [0]), (3, [-4.5, 0, 4.5]), (5, [-4.5, -2.25, 0, 2.25, 4.5]), (7, [-4.5, -3, -1.5, 0, 1.5, 3, 4.5])])
+def test_the_number_of_density_errors_can_be_set(number, expected):
+    row = [0, 0, 0, 4.0]
+    _, engine, model = _prepared([row], setup_order=1, number_of_density_errors=number)
+    assert np.allclose(model.density_nodes, expected)
+    assert len(model.settings()["Density Errors In Library (%)"]) == number
+    exact = engine.dose(np.zeros(3), 4.0).sum(axis=0)
+    nominal = engine.dose(np.zeros(3), 0.0).sum(axis=0)
+    dose = model.dose(dict(zip(NAMES, row)))
+    assert _difference(model, dose, exact) < 0.5 * _difference(model, nominal, exact)
+
+
+@pytest.mark.parametrize("number", [0, 2, 4, -3, 3.5])
+def test_an_impossible_number_of_density_errors_is_refused(number):
+    with pytest.raises(ValueError, match="odd whole number"):
+        ProtonLibrary(None, number_of_density_errors=number)
+
+
 def test_errors_beyond_the_library_still_move_the_dose():
     row = [0, 0, 16, 0]
     _, engine, model = _prepared([row], setup_order=1)

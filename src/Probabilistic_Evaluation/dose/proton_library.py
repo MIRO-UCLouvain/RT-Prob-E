@@ -41,8 +41,9 @@ class ProtonLibrary(DoseModel):
         Number of steps from the centre of the library to its edge: 1, 2 and 3 give 7, 33 and 123 setup errors.
     setup_reach : float (default: 3)
         Distance to that edge, in standard deviations of the systematic and random error together.
-    density_order : int (default: 3)
-        Number of density errors on either side of zero: 3 gives 7 density errors.
+    number_of_density_errors : int (default: 7)
+        Number of density errors in the library, evenly spread from -density_reach to +density_reach. It must be odd, because
+        zero is always one of them. With 1, every density error is applied by moving the dose without density error.
     density_reach : float (default: 3)
         Largest density error of the library, in standard deviations.
     use_leftover_setup, use_leftover_density : bool (default: True)
@@ -56,13 +57,15 @@ class ProtonLibrary(DoseModel):
     supports = frozenset({("position", "treatment"), ("position", "fraction"), ("density", "treatment")})
     planned_dose_without_errors = False
 
-    def __init__(self, engine: ProtonDoseEngine, setup_order: int = 2, setup_reach: float = 3.0, density_order: int = 3, density_reach: float = 3.0,
+    def __init__(self, engine: ProtonDoseEngine, setup_order: int = 2, setup_reach: float = 3.0, number_of_density_errors: int = 7, density_reach: float = 3.0,
                  use_leftover_setup: bool = True, use_leftover_density: bool = True, folder=None, seed: int = 0):
-        if setup_order < 1 or density_order < 1 or setup_reach <= 0 or density_reach <= 0:
-            raise ValueError("The orders must be at least 1 and the reaches above 0.")
+        if setup_order < 1 or setup_reach <= 0 or density_reach <= 0:
+            raise ValueError("setup_order must be at least 1 and the reaches above 0.")
+        if number_of_density_errors < 1 or number_of_density_errors % 2 != 1:
+            raise ValueError(f"number_of_density_errors must be an odd whole number such as 3, 5 or 7, because zero is one of them, not {number_of_density_errors}.")
         self.engine = engine
         self.setup_order, self.setup_reach = int(setup_order), float(setup_reach)
-        self.density_order, self.density_reach = int(density_order), float(density_reach)
+        self.number_of_density_errors, self.density_reach = int(number_of_density_errors), float(density_reach)
         self.use_leftover_setup, self.use_leftover_density = use_leftover_setup, use_leftover_density
         self.store = DoseStore(folder)
         self.seed = seed
@@ -111,7 +114,11 @@ class ProtonLibrary(DoseModel):
         grid = np.stack(np.meshgrid(k, k, k, indexing="ij"), axis=-1).reshape(-1, 3)
         self.setup_nodes = grid[(grid**2).sum(axis=1) <= self.setup_order**2] * step
         density_sigma = getattr(uncertainty, "density_sigma", None)  # None when there is no density error
-        self.density_nodes = np.zeros(1) if density_sigma is None else np.linspace(-1, 1, 2 * self.density_order + 1) * self.density_reach * density_sigma
+        on_each_side = self.number_of_density_errors // 2
+        if density_sigma is None or on_each_side == 0:
+            self.density_nodes = np.zeros(1)
+        else:
+            self.density_nodes = np.arange(-on_each_side, on_each_side + 1) / on_each_side * self.density_reach * density_sigma
 
     def fraction_errors(self, uncertainty, scenarios) -> np.ndarray:
         """

@@ -137,7 +137,8 @@ dose_model = ProtonLibrary(MyEngine(), folder="library_of_this_plan")
 result = evaluate(patient, uncertainty, make_scenarios(patient, sampler), dose_model)
 ```
 
-By default the library has 33 setup errors x 7 density errors, up to 3 standard deviations. Doses in `folder` are used again
+By default the library has 33 setup errors x 7 density errors, up to 3 standard deviations. Set the number of density errors
+with `ProtonLibrary(MyEngine(), number_of_density_errors=3)`; it must be odd, because zero is always one of them. Doses in `folder` are used again
 in a next run of the same plan, and an interrupted calculation goes on where it stopped.
 
 **To add an uncertainty**, describe it in `uncertainty/`, give it a column in the scenario table, and let a dose model
